@@ -1,0 +1,16 @@
+# Personal Claude Code files, kept out of the team repo
+/CLAUDE.md
+/.claude/
+
+# Mac junk
+.DS_Store
+
+# PlatformIO build output and editor files
+car_range_location_tracker/.pio/
+car_range_location_tracker/.vscode/.browse.c_cpp.db*
+car_range_location_tracker/.vscode/c_cpp_properties.json
+car_range_location_tracker/.vscode/launch.json
+car_range_location_tracker/.vscode/ipch
+
+# Credentials (Azure SAS token, APN). Copy include/secrets.example.h to create it.
+car_range_location_tracker/include/secrets.h
