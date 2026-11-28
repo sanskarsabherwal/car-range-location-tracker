@@ -5,6 +5,9 @@
 # Mac junk
 .DS_Store
 
+# Personal VS Code settings at the repo root
+/.vscode/
+
 # PlatformIO build output and editor files
 car_range_location_tracker/.pio/
 car_range_location_tracker/.vscode/.browse.c_cpp.db*

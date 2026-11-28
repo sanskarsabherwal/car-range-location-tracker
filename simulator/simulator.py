@@ -24,7 +24,7 @@ from paho.mqtt.enums import CallbackAPIVersion
 
 HERE = Path(__file__).resolve().parent
 
-# Local secrets (gitignored). Format shown in .env.example.
+# Local secrets (gitignored). 
 ENV_PATH = HERE / ".env"
 
 # Root CA that IoT Hub's TLS certificate chains to.
@@ -63,7 +63,7 @@ def load_env(path):
     Errors: exits with a message if the file is missing or a required key is empty.
     """
     if not path.exists():
-        sys.exit(f"Missing {path}. Copy .env.example to .env and fill it in.")
+        sys.exit(f"Missing {path}.")
     env = {}
     for line in path.read_text().splitlines():
         line = line.strip()
