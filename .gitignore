@@ -14,3 +14,6 @@ car_range_location_tracker/.vscode/ipch
 
 # Credentials (Azure SAS token, APN). Copy include/secrets.example.h to create it.
 car_range_location_tracker/include/secrets.h
+
+# Local secrets for Python parts (simulator device key, etc.). Never commit.
+.env
