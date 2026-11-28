@@ -1,0 +1,4 @@
+# Packages the Function App needs in Azure. Pinned to the versions tested locally.
+# ML (shared/range_model.py)
+numpy==2.4.6
+scikit-learn==1.9.1
