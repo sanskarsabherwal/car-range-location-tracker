@@ -34,7 +34,7 @@ car-range-location-tracker/
     sql/                        schema.sql, seed_vehicles.sql
     ml/                         model training code + notebook
   dashboard/                    HTML/JS web app
-  tools/simulator/              laptop device simulator (Python)
+  simulator/                    laptop device simulator (Python)
   docs/                         this plan, message dictionary, test records
   README.md                     setup instructions (MS4)
 ```
@@ -71,7 +71,7 @@ Each folder gets its own `.gitignore` entries for its build output and secrets: 
 4. **Routing**: `err` messages go to a separate endpoint (E15's "separate error topic"), and everything else to the built-in endpoint. Add consumer groups so the ingest Function and CLI monitoring don't compete.
 5. Confirm the current root CA and MQTT details (api-version, topics) from Microsoft's "IoT Hub MQTT" doc, and record them in `docs/`.
 
-### C. Device simulator (`tools/simulator/`)
+### C. Device simulator (`simulator/`)
 1. A Python script that uses Microsoft's device SDK (or plain MQTT, whichever the docs make simpler) and the `sim-0001` credentials.
 2. Scenarios:
    - a drive (tel every 10 s along a recorded route around campus, then park)
