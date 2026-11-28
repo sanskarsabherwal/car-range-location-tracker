@@ -1,0 +1,6 @@
+# Local ML development: everything the Functions use, plus notebook and test tools.
+-r ../functions/requirements.txt
+pandas==3.1.1
+matplotlib==3.11.2
+jupyter==1.1.1
+pytest==9.2.0

@@ -17,3 +17,11 @@ car_range_location_tracker/include/secrets.h
 
 # Local secrets for Python parts (simulator device key, etc.). Never commit.
 .env
+# Azure Functions local settings (connection strings). Never commit.
+local.settings.json
+
+# Python virtual environments and caches
+.venv/
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
