@@ -178,6 +178,49 @@ dashboard, using made-up car data generated on the board.
 **Backup:** the laptop program that pretends to be the board sends the same messages if the
 real board fails during the demo.
 
+## Decision (Nov 30): the ESP32 does the secure connection, not the modem
+
+**What we planned:** use the SIM7000G modem's built-in MQTT with TLS (the `AT+SM...` commands
+from SIMCom's MQTT(S) Application Note). The ESP32 would only send AT commands, and the modem
+would do the encryption and MQTT itself.
+
+**What happened when we tested it by hand:**
+- The board joins the cell network (LTE-M on T-Mobile through the 1GLOBAL SIM) and gets an IP
+  address. This works.
+- The Azure root certificate uploads to the modem. This works.
+- `AT+SMCONN` with TLS turned on fails instantly with `+CME ERROR: operation not allowed`, even
+  with a fake password, so the modem refuses before it ever contacts Azure.
+- The same `AT+SMCONN` with TLS turned off connects to a public test server
+  (`broker.hivemq.com`). So the network and the modem's MQTT work; only "MQTT + TLS" is broken.
+
+**Why:** the modem runs firmware `1529B08`. LilyGO's SIM7000 upgrade guide offers a newer
+firmware, `1529B11`, described as "Fixed MQTTS, HTTPS", which points to a bug in our version.
+Other users report the same error with a SIM7000 and Azure (botletics/SIM7000-LTE-Shield #187)
+and problems with B08 (TinyGSM #437).
+
+**Why we didn't update the modem firmware:** it needs a USB cable soldered to pads on the board
+and SIMCom's flashing tool, which only runs on Windows. LilyGO warns that the wrong tool
+version can erase the modem's radio calibration. That is too risky before the Dec 4 pre-demo.
+We can revisit it after the demo.
+
+**New approach:** the modem only opens a plain internet connection (the part we proved works),
+and the ESP32 does the TLS encryption and MQTT itself, the same way the laptop simulator does.
+This needs two libraries on the ESP32: one for TLS over the modem connection and one MQTT
+client. Exact libraries and versions to be checked against their official docs and agreed
+before adding them to `platformio.ini`.
+
+**Is it as secure?** Yes, the security guarantees are the same:
+- The connection is still TLS 1.2 from the device all the way to Azure.
+- The device still checks Azure's identity with the DigiCert Global Root G2 certificate.
+- The device still logs in with its SAS token (no shared passwords).
+- The data is encrypted on the ESP32 before it reaches the modem, so the modem and the cell
+  network only ever carry encrypted bytes.
+
+What changes is which chip does the encryption. The ESP32's encryption code is the standard,
+widely used one built into its software, instead of the modem firmware that has the bug. The
+costs are some extra memory and processing on the ESP32 (it has plenty), and one rule: the
+code must check Azure's certificate, never use an "insecure / skip checking" mode.
+
 ## Schedule (dependency order)
 | Dates | Goal | Work |
 |---|---|---|
