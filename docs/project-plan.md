@@ -150,6 +150,34 @@ Bring-up order (risk first, each step verified on the board):
 - Use a PR for every feature branch, approved by someone other than the author (MS2 §5.6).
 - MS3 paper v1: MS2 feedback, bench results, new bugs. MS4: final results, README, video.
 
+## Pre-demo plan (Friday, December 4)
+
+We can't read data from the car yet, so the pre-demo shows the full path from the board to the
+dashboard, using made-up car data generated on the board.
+
+**To do by Friday:**
+
+1. **Board connects to the cell network**
+   - The board talks to its built-in cellular modem, and the modem detects the SIM card
+   - Get the SIM card's network name (needed to get online)
+   - The board joins the low-power cellular network
+2. **Board sends data to the Azure cloud**
+   - The board sends messages securely to our Azure hub
+   - We can see the messages arrive live in Azure
+3. **Made-up car data**
+   - The board makes fake car readings (speed, engine speed, fuel level, air flow) in place of real
+     car data
+   - It sends these in its regular driving updates
+4. **Prediction model**
+   - The cloud saves the incoming driving updates
+   - The range prediction model runs on them and predicts miles per gallon and miles of range left
+5. **Location on the dashboard**
+   - The board gets a real location fix from its built-in GPS and includes it in each update
+   - The dashboard shows the car's location on a map
+
+**Backup:** the laptop program that pretends to be the board sends the same messages if the
+real board fails during the demo.
+
 ## Schedule (dependency order)
 | Dates | Goal | Work |
 |---|---|---|
