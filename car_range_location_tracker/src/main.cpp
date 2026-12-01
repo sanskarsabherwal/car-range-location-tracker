@@ -1,18 +1,30 @@
 #include <Arduino.h>
+#include <WiFi.h>
+#include "modem_mqtt.h"
 
-// put function declarations here:
-int myFunction(int, int);
+
+String raw_deviceId;
+String deviceId;
 
 void setup() {
-  // put your setup code here, to run once:
-  int result = myFunction(2, 3);
+    Serial.begin(115200);
+    delay(3000);
+
+    raw_deviceId = WiFi.macAddress();
+    raw_deviceId.replace(":", "");
+    deviceId = raw_deviceId;
+    Serial.print("Device ID: ");
+    Serial.println(deviceId);
+
+    modemPowerOn();
 }
 
 void loop() {
-  // put your main code here, to run repeatedly:
-}
-
-// put function definitions here:
-int myFunction(int x, int y) {
-  return x + y;
+    // Test only: pass bytes between the serial monitor and the modem
+    if (Serial1.available()) {
+        Serial.write(Serial1.read());
+    }
+    if (Serial.available()) {
+        Serial1.write(Serial.read());
+    }
 }
