@@ -9,6 +9,7 @@ past trips (avg speed, idle time, trip length), refit after every trip.
 |---|---|
 | `cloud/functions/shared/range_model.py` | Model code the cloud runs. Lives in the Function App so it deploys with it. |
 | `cloud/ml/fake_trips.py` | Made-up trips for development, before real trips exist. |
+| `cloud/ml/fake_drive.py` | Made-up 2008 Fit drive, one row per 10 s `tel` message; writes `data/fake_drive.csv` and the firmware table `include/fake_drive.h` for the board to play back. |
 | `cloud/ml/tests/` | pytest tests. |
 | `cloud/ml/evaluate.ipynb` | (to come) Walk-forward check that the estimate improves with trips (Success Criterion 4, T5). |
 
