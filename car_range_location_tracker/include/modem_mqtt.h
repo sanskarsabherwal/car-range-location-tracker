@@ -9,6 +9,9 @@
 #define TINY_GSM_RX_BUFFER 1024
 #include <TinyGsmClient.h>
 
+// 1GLOBAL default APN
+#define NETWORK_APN "iot.truphone.com"
+
 // The one modem, defined in modem_mqtt.cpp and shared with gps.cpp. Only commsTask may use it.
 extern TinyGsm modem;
 

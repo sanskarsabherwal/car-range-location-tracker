@@ -37,6 +37,15 @@ uint32_t telSeq = 0;
 size_t driveRow = 0;
 bool waitingForClockShown = false;
 
+// Last good GPS position. The comms task writes it and loop() reads it, so only one may use it
+// at a time.
+static SemaphoreHandle_t fixLock = nullptr;
+static bool haveFix = false;
+static float fixLat = 0;
+static float fixLon = 0;
+// millis() when the position was read
+static unsigned long fixMs = 0;
+
 // True once the ESP32 clock holds real UTC time (E16)
 static bool clockIsSet() {
     return time(nullptr) >= (time_t)MIN_VALID_UTC;
@@ -49,7 +58,10 @@ void commsTask(void* unused) {
     // Before joining the network, so it can look for satellites meanwhile
     gpsOn();
     modemConnectNetwork();
-    modemSyncClock();
+    if (modemSyncClock()) {
+        // Needs the data connection and the right time
+        gpsLoadXtra(NETWORK_APN);
+    }
     modemConnectMQTT(deviceId.c_str());
 
     String message;
@@ -77,6 +89,12 @@ void commsTask(void* unused) {
             float lat = 0;
             float lon = 0;
             if (gpsRead(&lat, &lon)) {
+                xSemaphoreTake(fixLock, portMAX_DELAY);
+                haveFix = true;
+                fixLat = lat;
+                fixLon = lon;
+                fixMs = millis();
+                xSemaphoreGive(fixLock);
                 // A float only holds about 7 digits, so this is good to several meters
                 Serial.print("GPS: ");
                 Serial.print(lat, 6);
@@ -102,12 +120,14 @@ static void saveNextTel() {
     TelData data;
     data.seq = telSeq++;
     data.ts = (uint32_t)time(nullptr);
-    // TODO(sanskar): fill in lat, lon and fa from the GPS (pre-demo step 2). Until then the
-    // message has no position, which the cloud accepts.
-    data.hasFix = false;
-    data.lat = 0;
-    data.lon = 0;
-    data.fa = 0;
+    // Before the first fix the message has no position, which the cloud accepts. If the fix is
+    // lost later, the last one is sent and fa shows how old it is.
+    xSemaphoreTake(fixLock, portMAX_DELAY);
+    data.hasFix = haveFix;
+    data.lat = fixLat;
+    data.lon = fixLon;
+    data.fa = haveFix ? (millis() - fixMs) / 1000 : 0;
+    xSemaphoreGive(fixLock);
     data.spd = row.spd;
     data.rpm = row.rpm;
     data.fuel = row.fuel;
@@ -142,6 +162,13 @@ void setup() {
     errorLogBegin();
     storageBegin();
 
+    // Must exist before the comms task starts, because both tasks use it
+    fixLock = xSemaphoreCreateMutex();
+    if (fixLock == nullptr) {
+        logError("main", "GPS lock not created", 0, "not enough memory", "");
+        return;
+    }
+
     BaseType_t started = xTaskCreatePinnedToCore(commsTask, "comms", COMMS_STACK_BYTES, nullptr,
                                                  COMMS_PRIORITY, nullptr, COMMS_CORE);
     if (started != pdPASS) {
@@ -158,6 +185,12 @@ void loop() {
         } else if (key == 'c') {
             errorLogClear();
         }
+    }
+
+    if (fixLock == nullptr) {
+        // setup() stopped early, so there is nothing to send
+        delay(10);
+        return;
     }
 
     // One tel every 10 s, saved even while the modem is reconnecting (E1, E10)

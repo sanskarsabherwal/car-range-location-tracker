@@ -14,7 +14,6 @@
 #include <PubSubClient.h>
 
 // Network settings found by hand on Nov 30
-#define NETWORK_APN "iot.truphone.com"   // 1GLOBAL default APN
 #define NETWORK_MODE_LTE_ONLY 38         // AT+CNMP=38 (AT manual p. 95)
 #define PREFERRED_MODE_CAT_M 1           // AT+CMNB=1 (AT manual p. 96)
 // Data connection retries, same as LilyGO's MqttsBuiltlnAzureIOTHub example (3 tries, 3 s apart)
