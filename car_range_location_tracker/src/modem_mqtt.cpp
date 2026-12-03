@@ -6,12 +6,6 @@
 #include "error_log.h"
 #include "secrets.h"
 
-// Plain SIM7000 driver, not the SSL one: the modem's own TLS is broken on firmware 1529B08,
-// so the ESP32 does TLS itself (see docs/project-plan.md, "Decision (Nov 30)").
-#define TINY_GSM_MODEM_SIM7000
-// 1024-byte receive buffer, same as SSLClient's TinyGSM example
-#define TINY_GSM_RX_BUFFER 1024
-#include <TinyGsmClient.h>
 #include <StreamDebugger.h>
 #include <SSLClient.h>
 #include <PubSubClient.h>
@@ -123,7 +117,7 @@ class TrafficBuffer : public Stream {
 
 static TrafficBuffer traffic;
 static StreamDebugger debugger(Serial1, traffic);
-static TinyGsm modem(debugger);
+TinyGsm modem(debugger);
 static TinyGsmClient tcp(modem);
 static SSLClient tls(&tcp);
 static PubSubClient mqtt(tls);

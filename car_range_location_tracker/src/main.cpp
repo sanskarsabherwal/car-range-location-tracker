@@ -3,11 +3,14 @@
 #include "modem_mqtt.h"
 #include "error_log.h"
 #include "storage.h"
+#include "gps.h"
 
 // Milliseconds between messages (E1)
 #define MESSAGE_PERIOD_MS 10000
 // Milliseconds to wait before trying a failed send again (our choice)
 #define SEND_RETRY_DELAY_MS 2000
+// Milliseconds between GPS reads (E1)
+#define GPS_PERIOD_MS 10000
 // Bytes. Twice the Arduino loop's 8192, which TLS ran in before; to be tuned.
 #define COMMS_STACK_BYTES 16384
 // Core 1, the same core the Arduino loop uses: the idle watchdog only watches core 0, and
@@ -26,10 +29,13 @@ unsigned long lastSendMs = 0;
 // next one only after the current one was sent.
 void commsTask(void* unused) {
     modemPowerOn();
+    // Before joining the network, so it can look for satellites meanwhile
+    gpsOn();
     modemConnectNetwork();
     modemConnectMQTT(deviceId.c_str());
 
     String message;
+    unsigned long lastGpsMs = 0;
     while (true) {
         // Runs every pass so Azure's replies are read right away
         mqttLoop();
@@ -39,6 +45,22 @@ void commsTask(void* unused) {
                 queueMarkSent();
             } else {
                 delay(SEND_RETRY_DELAY_MS);
+            }
+        }
+        if (millis() - lastGpsMs >= GPS_PERIOD_MS) {
+            lastGpsMs = millis();
+            float lat = 0;
+            float lon = 0;
+            if (gpsRead(&lat, &lon)) {
+                // A float only holds about 7 digits, so this is good to several meters
+                Serial.print("GPS: ");
+                Serial.print(lat, 6);
+                Serial.print(", ");
+                Serial.println(lon, 6);
+            } else {
+                String raw = gpsRaw();
+                Serial.print("GPS: no fix, raw: ");
+                Serial.println(raw.length() > 0 ? raw : String("(modem did not answer)"));
             }
         }
         // Lets loop() run
@@ -70,9 +92,14 @@ void setup() {
 }
 
 void loop() {
-    // Type "l" in the monitor to print the saved error log
-    if (Serial.available() && Serial.read() == 'l') {
-        errorLogPrint();
+    // Type "l" in the monitor to print the saved error log, "c" to clear it
+    if (Serial.available()) {
+        char key = Serial.read();
+        if (key == 'l') {
+            errorLogPrint();
+        } else if (key == 'c') {
+            errorLogClear();
+        }
     }
 
     // Test only: save "hello <count>" every 10 seconds, even while the modem is reconnecting

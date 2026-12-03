@@ -15,3 +15,6 @@ void logError(const char* module, const char* what, int code, const char* reason
 
 // Prints the saved log to the monitor.
 void errorLogPrint();
+
+// Deletes the saved log.
+void errorLogClear();

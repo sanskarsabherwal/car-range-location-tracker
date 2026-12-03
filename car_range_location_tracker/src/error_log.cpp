@@ -71,3 +71,13 @@ void errorLogPrint() {
     }
     Serial.println("===== end =====");
 }
+
+void errorLogClear() {
+    bool cleared = false;
+    if (logReady) {
+        xSemaphoreTake(logLock, portMAX_DELAY);
+        cleared = !LittleFS.exists(ERROR_LOG_PATH) || LittleFS.remove(ERROR_LOG_PATH);
+        xSemaphoreGive(logLock);
+    }
+    Serial.println(cleared ? "Error log cleared" : "Error log NOT cleared");
+}

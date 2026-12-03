@@ -2,6 +2,16 @@
 
 #pragma once
 
+// Plain SIM7000 driver, not the SSL one: the modem's own TLS is broken on firmware 1529B08,
+// so the ESP32 does TLS itself (see docs/project-plan.md, "Decision (Nov 30)").
+#define TINY_GSM_MODEM_SIM7000
+// 1024-byte receive buffer, same as SSLClient's TinyGSM example
+#define TINY_GSM_RX_BUFFER 1024
+#include <TinyGsmClient.h>
+
+// The one modem, defined in modem_mqtt.cpp and shared with gps.cpp. Only commsTask may use it.
+extern TinyGsm modem;
+
 // Turns the modem on if it is off, then prints whether it answers "AT" with "OK".
 void modemPowerOn();
 
