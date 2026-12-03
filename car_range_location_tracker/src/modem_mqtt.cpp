@@ -1,9 +1,12 @@
 // modem_mqtt.cpp: connects to LTE-M and sends/receives MQTT messages with Azure IoT Hub over TLS.
 
 #include <Arduino.h>
+#include <time.h>
+#include <sys/time.h>
 #include "pins.h"
 #include "modem_mqtt.h"
 #include "error_log.h"
+#include "messages.h"
 #include "secrets.h"
 
 #include <StreamDebugger.h>
@@ -30,6 +33,14 @@
 // Seconds between MQTT pings. PubSubClient's default is 15 s, too short over cellular.
 // 60 s matches KEEPALIVE_S in simulator/simulator.py.
 #define MQTT_KEEPALIVE_S 60
+
+// Clock (E16): the modem asks this NTP server for the time (AT+CNTP). Public NTP pool, our
+// choice; TinyGSM's default.
+#define NTP_SERVER "pool.ntp.org"
+// Timezone for AT+CNTP, quarter hours. 0 so the modem's clock holds UTC.
+#define NTP_TIMEZONE 0
+// AT+CNTP result code for "synchronization is successful" (TinyGSM ShowNTPError())
+#define NTP_SYNC_OK 1
 
 // Azure IoT Hub root certificate: DigiCert Global Root G2.
 // Copied from simulator/certs/DigiCertGlobalRootG2.pem (downloaded from cacerts.digicert.com).
@@ -263,6 +274,53 @@ void modemConnectNetwork() {
     }
     Serial.println("No data connection");
     logFailure("data connection failed", 0);
+}
+
+bool modemSyncClock() {
+    if (!dataConnected) {
+        Serial.println("No data connection, clock not set yet");
+        return false;
+    }
+
+    // NTP over the data connection. If it fails, the modem's clock may still hold network
+    // time, so read it anyway and keep it only if it is a real date.
+    byte ntp = modem.NTPServerSync(NTP_SERVER, NTP_TIMEZONE);
+    if (ntp != NTP_SYNC_OK) {
+        Serial.print("NTP sync failed, code ");
+        Serial.println(ntp);
+    }
+
+    // Same as AT+CCLK?: local time plus the timezone in hours
+    int year, month, day, hour, minute, second;
+    float timezoneHours;
+    if (!modem.getNetworkTime(&year, &month, &day, &hour, &minute, &second, &timezoneHours)) {
+        logFailure("clock read failed", ntp);
+        return false;
+    }
+
+    struct tm clock = {};
+    clock.tm_year = year - 1900;
+    clock.tm_mon = month - 1;
+    clock.tm_mday = day;
+    clock.tm_hour = hour;
+    clock.tm_min = minute;
+    clock.tm_sec = second;
+    // mktime() reads local time; UTC0 makes local time UTC, then the modem's offset is removed
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    time_t utc = mktime(&clock) - (time_t)(timezoneHours * 3600);
+
+    if (utc < (time_t)MIN_VALID_UTC) {
+        // A modem that never got the time reports its default date (around 1980)
+        logFailure("clock from modem not set", ntp);
+        return false;
+    }
+
+    struct timeval now = {utc, 0};
+    settimeofday(&now, nullptr);
+    Serial.print("Clock set (UTC Unix s): ");
+    Serial.println((unsigned long)utc);
+    return true;
 }
 
 // Logs in to Azure with the saved device ID and username. Returns true if connected.
