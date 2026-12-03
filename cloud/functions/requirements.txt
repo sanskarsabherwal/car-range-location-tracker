@@ -1,4 +1,9 @@
 # Packages the Function App needs in Azure. Pinned to the versions tested locally.
+# Functions runtime (function_app.py)
+azure-functions==1.26.0
+# Database (shared/db.py): ODBC client and Entra token for Azure SQL
+pyodbc==5.5.0
+azure-identity==1.27.1
 # ML (shared/range_model.py)
 numpy==2.4.6
 scikit-learn==1.9.1
