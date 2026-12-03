@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include "pins.h"
 #include "modem_mqtt.h"
+#include "error_log.h"
 #include "secrets.h"
 
 // Plain SIM7000 driver, not the SSL one: the modem's own TLS is broken on firmware 1529B08,
@@ -11,6 +12,7 @@
 // 1024-byte receive buffer, same as SSLClient's TinyGSM example
 #define TINY_GSM_RX_BUFFER 1024
 #include <TinyGsmClient.h>
+#include <StreamDebugger.h>
 #include <SSLClient.h>
 #include <PubSubClient.h>
 
@@ -21,6 +23,9 @@
 // Data connection retries, same as LilyGO's MqttsBuiltlnAzureIOTHub example (3 tries, 3 s apart)
 #define DATA_CONNECT_TRIES 3
 #define DATA_RETRY_DELAY_MS 3000
+// Failed Azure logins in a row before joining the cell network again (our choice). Not after
+// the first one: on Dec 3 the second login usually worked without rejoining.
+#define LOGINS_BEFORE_REJOIN 3
 
 // Azure IoT Hub MQTT settings, same as simulator/simulator.py
 #define IOTHUB_HOST "car-range-tracking-cloud.azure-devices.net"
@@ -59,9 +64,66 @@ MrY=
 -----END CERTIFICATE-----
 )";
 
-// Layers, same idea as the simulator (paho on top of TLS on top of the network):
-// MQTT -> TLS on the ESP32 -> plain TCP through the modem -> modem
-static TinyGsm modem(Serial1);
+
+// Bytes of recent modem traffic kept in memory for the error log 
+#define TRAFFIC_BUFFER_SIZE 4096
+
+// Keeps the last modem traffic so a failure can be saved with what the modem said.
+// It is a Stream because StreamDebugger copies traffic into one.
+class TrafficBuffer : public Stream {
+  public:
+    size_t write(uint8_t c) override {
+        if (c == '\r') {
+            return 1;
+        }
+        // Encrypted bytes are not readable text
+        bool isText = (c >= 32 && c < 127) || c == '\n';
+        data[next] = isText ? (char)c : '.';
+        next = (next + 1) % TRAFFIC_BUFFER_SIZE;
+        if (count < TRAFFIC_BUFFER_SIZE) {
+            count++;
+        }
+        return 1;
+    }
+    using Print::write;
+
+    int available() override {
+        return 0;
+    }
+
+    int read() override {
+        return -1;
+    }
+
+    int peek() override {
+        return -1;
+    }
+
+    void clear() {
+        next = 0;
+        count = 0;
+    }
+
+    // Returns the traffic, oldest first
+    String text() const {
+        String out;
+        out.reserve(count);
+        size_t start = (next + TRAFFIC_BUFFER_SIZE - count) % TRAFFIC_BUFFER_SIZE;
+        for (size_t i = 0; i < count; i++) {
+            out += data[(start + i) % TRAFFIC_BUFFER_SIZE];
+        }
+        return out;
+    }
+
+  private:
+    char data[TRAFFIC_BUFFER_SIZE];
+    size_t next = 0;
+    size_t count = 0;
+};
+
+static TrafficBuffer traffic;
+static StreamDebugger debugger(Serial1, traffic);
+static TinyGsm modem(debugger);
 static TinyGsmClient tcp(modem);
 static SSLClient tls(&tcp);
 static PubSubClient mqtt(tls);
@@ -72,6 +134,57 @@ static String mqttUsername;
 
 // Set by modemConnectNetwork(); no point trying Azure without a data connection
 static bool dataConnected = false;
+static int failedLogins = 0;
+
+// Names the failure only when the traffic shows it; otherwise "unknown".
+static const char* findReason(const String& log) {
+    int send = log.lastIndexOf("+CIPSEND=");
+    int start = log.lastIndexOf("+CIPSTART=");
+
+    if (start > send) {
+        String part = log.substring(start);
+        if (part.indexOf("CONNECT FAIL") >= 0) {
+            return "modem said CONNECT FAIL";
+        }
+        if (part.indexOf("CONNECT OK") < 0 && part.indexOf("ERROR") < 0) {
+            return "no answer to open connection";
+        }
+        return "unknown";
+    }
+    if (send < 0) {
+        return "unknown";
+    }
+
+    // Anything after our own CIPCLOSE is cleanup, not the cause
+    int close = log.indexOf("+CIPCLOSE=", send);
+    String part = (close >= 0) ? log.substring(send, close) : log.substring(send);
+    if (part.indexOf(", CLOSED") >= 0) {
+        return "connection closed by network or server";
+    }
+    if (part.indexOf("SEND FAIL") >= 0) {
+        return "modem said SEND FAIL";
+    }
+    if (part.indexOf("ERROR") >= 0) {
+        return "modem said ERROR to send";
+    }
+    if (part.indexOf('>') < 0) {
+        return "modem not ready to send (no > in time)";
+    }
+    if (part.indexOf("DATA ACCEPT") < 0) {
+        return "no DATA ACCEPT in time";
+    }
+    return "unknown";
+}
+
+// Saves a failure with the recent modem traffic. code: MQTT state, or 0 if not MQTT.
+static void logFailure(const char* what, int code) {
+    // Copy first: asking for the signal adds more traffic
+    String log = traffic.text();
+    const char* reason = findReason(log);
+    String detail = "signal " + String(modem.getSignalQuality()) + ", modem traffic:\n" + log;
+    logError("modem_mqtt", what, code, reason, detail);
+    traffic.clear();
+}
 
 // Sends "AT" up to 10 times. Returns true if the modem replies "OK".
 // Same as checkRespond() in LilyGO's ATdebug example.
@@ -133,6 +246,7 @@ void modemConnectNetwork() {
         Serial.println(modem.getSignalQuality());
         Serial.print("Registration (same as AT+CEREG, 2 = searching, 3 = denied): ");
         Serial.println((int)modem.getRegistrationStatus());
+        logFailure("network registration failed", 0);
         return;
     }
     // Same as AT+COPS?, so we can see which carrier we actually joined
@@ -154,6 +268,7 @@ void modemConnectNetwork() {
         delay(DATA_RETRY_DELAY_MS);
     }
     Serial.println("No data connection");
+    logFailure("data connection failed", 0);
 }
 
 // Logs in to Azure with the saved device ID and username. Returns true if connected.
@@ -165,11 +280,12 @@ static bool mqttLogin() {
     Serial.println("Connecting to Azure IoT Hub...");
     if (mqtt.connect(mqttDeviceId.c_str(), mqttUsername.c_str(), SAS_TOKEN)) {
         Serial.println("Connected to Azure IoT Hub");
+        failedLogins = 0;
         return true;
     }
+    failedLogins++;
     // state() codes are listed in PubSubClient.h
-    Serial.print("MQTT connect failed, state: ");
-    Serial.println(mqtt.state());
+    logFailure("MQTT connect failed", mqtt.state());
     return false;
 }
 
@@ -192,20 +308,28 @@ void mqttLoop() {
     mqtt.loop();
 }
 
-void mqttPublish(const char* topic, const char* payload) {
+bool mqttPublish(const char* topic, const char* payload) {
     if (!mqtt.connected()) {
         Serial.print("MQTT disconnected, state: ");
         Serial.println(mqtt.state());
+        if (!dataConnected || failedLogins >= LOGINS_BEFORE_REJOIN) {
+            Serial.println("Joining the cell network again");
+            dataConnected = false;
+            failedLogins = 0;
+            modemConnectNetwork();
+        }
         if (!mqttLogin()) {
-            return;
+            return false;
         }
     }
 
     if (mqtt.publish(topic, payload)) {
         Serial.print("Sent: ");
         Serial.println(payload);
-    } else {
-        Serial.print("Publish failed, state: ");
-        Serial.println(mqtt.state());
+        // Keep only what happened since the last good send
+        traffic.clear();
+        return true;
     }
+    logFailure("publish failed", mqtt.state());
+    return false;
 }

@@ -153,30 +153,128 @@ Bring-up order (risk first, each step verified on the board):
 ## Pre-demo plan (Friday, December 4)
 
 We can't read data from the car yet, so the pre-demo shows the full path from the board to the
-dashboard, using made-up car data generated on the board.
+dashboard, using a made-up drive played back by the board. **The board runs live in lab**, with a
+recorded video as the backup in case the cell connection drops at the wrong moment.
 
-**To do by Friday:**
+**How the data flows:**
 
-1. **Board connects to the cell network**
-   - The board talks to its built-in cellular modem, and the modem detects the SIM card
-   - Get the SIM card's network name (needed to get online)
-   - The board joins the low-power cellular network
-2. **Board sends data to the Azure cloud**
-   - The board sends messages securely to our Azure hub
-   - We can see the messages arrive live in Azure
-3. **Made-up car data**
-   - The board makes fake car readings (speed, engine speed, fuel level, air flow) in place of real
-     car data
-   - It sends these in its regular driving updates
+```
+Made-up past trips ──► range prediction model ──► predicted miles per gallon ─┐
+                                                                               ▼
+Made-up drive ──► board (adds its real GPS location) ──► cell network ──► Azure hub ──► dashboard
+                                      range = fuel % × tank size (10.8 gal) × predicted miles per gallon
+```
+
+**Where things stand (Dec 3):**
+
+| Part | Status |
+|---|---|
+| Board joins the cell network | Works (AT&T, through the 1GLOBAL SIM). One run had no signal; it joined again after the modem was fully restarted |
+| Board sends messages securely to the Azure hub | Works. The connection still drops, and the board reconnects by itself |
+| Save messages during a drop, send them after | Built and running. Messages saved during startup were sent in order. Not yet tested with a drop in the middle of a run |
+| Error log | Built and running. Not yet tested with a real failure |
+| Made-up drive data | Not started |
+| Prediction model | Model code is done. The made-up past trips it trains on are not written yet |
+| GPS on the board | Not started |
+| Dashboard | Not started |
+
+**To do, in this order:**
+
+1. **Test saving during a drop, and the error log** (both described in the next section)
+   - Wait for a drop or briefly remove the cell antenna, then check that every message number
+     reaches Azure. Use the error log to find why the connection drops.
+2. **GPS on the board**
+   - Turn on power to the GPS antenna, then turn on GPS, then read the location every 10 seconds.
+   - For now the GPS code goes in the same file as the cell connection code
+     (`modem_mqtt.cpp`), because GPS is part of the same modem chip. It moves to its own file
+     after the demo.
+   - First test: print the location over USB, with the GPS antenna by a window or outside.
+3. **Made-up drive on the board**
+   - A made-up drive (a row every 10 seconds: speed, engine speed, fuel level, air flow) saved as
+     a spreadsheet file.
+   - Turned into a list inside the board's code. The board plays it back **in order** (not
+     random rows, so speed and fuel change like a real drive), adds the real GPS location, and
+     sends it as a driving update.
+   - The exact message fields must match the database's telemetry table and be agreed before
+     the code is written.
 4. **Prediction model**
-   - The cloud saves the incoming driving updates
-   - The range prediction model runs on them and predicts miles per gallon and miles of range left
-5. **Location on the dashboard**
-   - The board gets a real location fix from its built-in GPS and includes it in each update
-   - The dashboard shows the car's location on a map
+   - Write the made-up past trips the model trains on.
+   - Until those exist, the model code already falls back to the official city/highway fuel
+     economy numbers for the 2008 Fit (27 city, 34 highway).
+5. **Dashboard** (Streamlit, a Python web page)
+   - Reads messages straight from the Azure hub (no database needed for the demo).
+   - Runs the prediction model code and shows: range, fuel level, speed, engine speed, a map with
+     the GPS trail, the time of the last message, and a table of recent messages.
+6. **Record the demo video**
+   - Phone shot of the board with its antennas, then the screen: the board's output next to
+     the messages arriving in Azure, then the dashboard updating.
+   - Make sure no passwords or keys are on screen.
+
+**Also needed for Milestone 3:**
+- A 10 minute presentation: introduction, customer requirements, engineering requirements and the
+  demo. Everyone presents a part.
+- The paper, Full Paper v.1, as one PDF named `GhostRiders-MS3.pdf`.
 
 **Backup:** the laptop program that pretends to be the board sends the same messages if the
-real board fails during the demo.
+real board can't be recorded in time.
+
+## Connection drops, flash queue and error log (Dec 3)
+
+**What we saw:** one run on the original TinyGSM library, sending a numbered test message every
+10 seconds. These are observations from one spot, not a measured average.
+
+| What happened | Result |
+|---|---|
+| First two connections | Each sent 15 messages, then dropped (`write failed`, -78) |
+| Third connection | Sent at least 21, so there is no fixed limit of 15 |
+| First two drops | The first try to reconnect gave up 87.0 seconds after each drop; the next try worked |
+| A later drop | Reconnected on the first try |
+| Messages 16 and 17 | Never reached Azure, so that drop really lost data |
+
+**What we know and don't know:**
+- The cause of the drops is still unknown.
+- TinyGSM waits up to 75 seconds for an answer when it opens a connection. That fits the 87
+  seconds, so giving up sooner may shorten an outage. Not tried yet.
+- **The 10 second change is not in the code.** On Dec 1 we changed TinyGSM to wait 10 seconds
+  instead of 1 for the modem to accept a send, because some "failed" messages had arrived. We went
+  back to the original library on Dec 3. It can be tested again by itself later.
+- While the connection is down, nothing from the board is live. Long drops miss the 30 second
+  location target (E1), and an alert during one would be late (E7).
+
+**Flash queue (E10): a drop makes data late instead of lost**
+
+```
+loop()      every 10 s: make a message -> add it to the end of /queue.txt
+commsTask   read the oldest message -> send it
+              sent:   move to the next one (delete the file when none are left)
+              failed: wait 2 s, reconnect, try the same one again
+```
+
+- Messages are made in one task and sent in another, so a reconnect doesn't stop new messages from
+  being saved. Only `commsTask` uses the modem.
+- Both tasks use the same file, so a lock (a FreeRTOS mutex) lets only one use it at a time.
+- The file is in flash (LittleFS), so it survives a restart. It stops at 1.2 MB, which is over
+  12 hours of 200 byte messages.
+- After 3 failed logins in a row, or if it never got online, the board joins the cell network again.
+
+**Error log (E15, partly done)**
+- Each failed network join, data connection, Azure login, send or save adds an entry to
+  `/errors.log` in flash: seconds since startup, module, what failed, a code and the reason.
+- Modem failures also save the signal and up to the last 4,096 characters to and from the modem. The
+  reason is only named when that text shows it; otherwise it says "unknown".
+- Press `l` in the serial monitor to print it. It starts over past 64 KB.
+
+**Known gaps:**
+- A message can still be lost if the connection dies just after a send looks successful (we don't
+  wait for Azure to confirm each message).
+- After a restart, some messages may be sent twice. The cloud can drop repeats once real messages
+  carry a sequence number. The test message count also restarts at 1.
+- If flash fills up in the middle of a write, half a message can be joined to the next one.
+- The error log doesn't use UTC times or the shared status codes yet, and isn't uploaded to Azure.
+
+**Where it is:** `storage` (queue), `error_log` (log), `modem_mqtt` (sending, reconnecting, failure
+reasons) and `main.cpp` (the two tasks). Adds one library, StreamDebugger 1.0.1, to copy the modem
+traffic into the log.
 
 ## Decision (Nov 30): the ESP32 does the secure connection, not the modem
 
@@ -185,8 +283,8 @@ from SIMCom's MQTT(S) Application Note). The ESP32 would only send AT commands, 
 would do the encryption and MQTT itself.
 
 **What happened when we tested it by hand:**
-- The board joins the cell network (LTE-M on T-Mobile through the 1GLOBAL SIM) and gets an IP
-  address. This works.
+- The board joins the cell network (LTE-M through the 1GLOBAL SIM; first tested on T-Mobile,
+  now AT&T) and gets an IP address. This works.
 - The Azure root certificate uploads to the modem. This works.
 - `AT+SMCONN` with TLS turned on fails instantly with `+CME ERROR: operation not allowed`, even
   with a fake password, so the modem refuses before it ever contacts Azure.
