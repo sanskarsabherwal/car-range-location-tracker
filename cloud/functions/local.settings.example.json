@@ -1,0 +1,12 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+    "AzureWebJobsStorage": "<Function App storage account connection string>",
+    "IOTHUB_EVENTS": "<IoT Hub > Built-in endpoints > Event Hub-compatible endpoint>",
+    "IOTHUB_EVENTHUB_NAME": "<IoT Hub > Built-in endpoints > Event Hub-compatible name>",
+    "SQL_SERVER": "car-range-location-tracking.database.windows.net",
+    "SQL_DATABASE": "car-range-tracking-sql",
+    "SQL_ODBC_DRIVER": "ODBC Driver 17 for SQL Server"
+  }
+}
