@@ -58,10 +58,7 @@ void commsTask(void* unused) {
     // Before joining the network, so it can look for satellites meanwhile
     gpsOn();
     modemConnectNetwork();
-    if (modemSyncClock()) {
-        // Needs the data connection and the right time
-        gpsLoadXtra(NETWORK_APN);
-    }
+    modemSyncClock();
     modemConnectMQTT(deviceId.c_str());
 
     String message;

@@ -9,16 +9,14 @@
 #define TINY_GSM_RX_BUFFER 1024
 #include <TinyGsmClient.h>
 
-// 1GLOBAL default APN
-#define NETWORK_APN "iot.truphone.com"
-
 // The one modem, defined in modem_mqtt.cpp and shared with gps.cpp. Only commsTask may use it.
 extern TinyGsm modem;
 
 // Turns the modem on if it is off, then prints whether it answers "AT" with "OK".
 void modemPowerOn();
 
-// Sets LTE-M, AT&T and the APN, waits for the network, then gets an IP address.
+// Sets LTE-M, AT&T and the APN, waits for the network, then gets an IP address. If it cannot
+// join, restarts the modem and tries once more. Can take several minutes.
 void modemConnectNetwork();
 
 // Sets the ESP32 clock to UTC from the network (E16). Call after modemConnectNetwork().

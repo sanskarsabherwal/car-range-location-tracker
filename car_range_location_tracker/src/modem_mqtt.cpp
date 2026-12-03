@@ -6,6 +6,7 @@
 #include "pins.h"
 #include "modem_mqtt.h"
 #include "error_log.h"
+#include "gps.h"
 #include "messages.h"
 #include "secrets.h"
 
@@ -14,11 +15,15 @@
 #include <PubSubClient.h>
 
 // Network settings found by hand on Nov 30
+#define NETWORK_APN "iot.truphone.com"   // 1GLOBAL default APN
 #define NETWORK_MODE_LTE_ONLY 38         // AT+CNMP=38 (AT manual p. 95)
 #define PREFERRED_MODE_CAT_M 1           // AT+CMNB=1 (AT manual p. 96)
 // Data connection retries, same as LilyGO's MqttsBuiltlnAzureIOTHub example (3 tries, 3 s apart)
 #define DATA_CONNECT_TRIES 3
 #define DATA_RETRY_DELAY_MS 3000
+// Milliseconds to let the modem finish turning off before turning it on again. Turning off
+// takes up to 6.9 s (SIM7000 Hardware Design V1.05, Table 9).
+#define MODEM_OFF_WAIT_MS 8000
 // Failed Azure logins in a row before joining the cell network again (our choice). Not after
 // the first one: on Dec 3 the second login usually worked without rejoining.
 #define LOGINS_BEFORE_REJOIN 3
@@ -235,7 +240,20 @@ void modemPowerOn() {
     }
 }
 
-void modemConnectNetwork() {
+// Powers the modem off and on again, then turns GPS back on. Closest to unplugging it, which is
+// what cleared a stuck modem on Dec 3.
+static void modemPowerCycle() {
+    Serial.println("Restarting modem...");
+    if (!modem.poweroff()) {
+        logError("modem_mqtt", "modem did not confirm power off", 0, "unknown", "");
+    }
+    delay(MODEM_OFF_WAIT_MS);
+    modemPowerOn();
+    gpsOn();
+}
+
+// Sets LTE-M and AT&T, then waits for the network. Returns false if it could not join.
+static bool tryRegister() {
     modem.setNetworkMode(NETWORK_MODE_LTE_ONLY);
     modem.setPreferredMode(PREFERRED_MODE_CAT_M);
 
@@ -251,11 +269,22 @@ void modemConnectNetwork() {
         Serial.print("Registration (same as AT+CEREG, 2 = searching, 3 = denied): ");
         Serial.println((int)modem.getRegistrationStatus());
         logFailure("network registration failed", 0);
-        return;
+        return false;
     }
     // Same as AT+COPS?, so we can see which carrier we actually joined
     Serial.print("Registered on network: ");
     Serial.println(modem.getOperator());
+    return true;
+}
+
+void modemConnectNetwork() {
+    if (!tryRegister()) {
+        // Retrying a stuck modem does not help (signal 99, registration 0), so restart it first
+        modemPowerCycle();
+        if (!tryRegister()) {
+            return;
+        }
+    }
 
     // A single failed attempt is normal on cellular, so try a few times
     for (int attempt = 1; attempt <= DATA_CONNECT_TRIES; attempt++) {
