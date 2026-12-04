@@ -1,0 +1,1097 @@
+<!DOCTYPE html>
+<!--
+File:        index.html
+Module:      dashboard
+Description: GPS map for the Smart OBD-II Range and Tracking System (plan G, "Live map" and
+             "Last parked"). Shows the car's position, its track, the last parked spot and the
+             latest car data on an OpenStreetMap map drawn with Leaflet.
+             Three data sources:
+               - Demo drive: replays cloud/ml/data/fake_drive.csv along the route in route.js in
+                 Lincoln, one tel message per row, so the page works with no hardware.
+               - Load messages: paste or open device messages, one JSON message per line,
+                 or the output of `az iot hub monitor-events`.
+               - Live URL: polls a URL that returns a JSON array of messages (for the planned
+                 dashboard API Function).
+             Static page, no build step: open it in a browser.
+Author(s):   Elliott Suh
+Created:     2026-12-03
+Revision:    0.1, 2026-12-03, first version
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghost Riders · GPS map</title>
+<!-- Leaflet 1.9.4, the open-source map library (BSD-2). Source: leafletjs.com -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="route.js"></script>
+<style>
+    :root {
+        --bg: #111416;
+        --panel: #16191c;
+        --raised: #24292d;
+        --line: #2b3136;
+        --ink: #f4f4f4;
+        --muted: #b5b5b5;
+        --gold: #f2b01e;
+        --gold-soft: #3a2f12;
+        --good: #5cc9b5;
+        --warn: #e8b04a;
+        --bad: #ff8a80;
+        --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+        --sans: system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+        background: var(--bg);
+        color: var(--ink);
+        font: 15px/1.45 var(--sans);
+        display: grid;
+        grid-template-rows: auto 1fr;
+    }
+
+    header {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        flex-wrap: wrap;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+        background: var(--panel);
+    }
+    header h1 { font-size: 19px; margin: 0; letter-spacing: -0.01em; }
+    #device.single { display: none; }
+    .spacer { flex: 1; }
+    .status {
+        display: inline-flex; align-items: center; gap: 8px;
+        padding: 4px 12px;
+        border-radius: 999px;
+        background: var(--raised);
+        font-size: 13px;
+        color: var(--muted);
+    }
+    .sim { display: none; padding: 4px 12px; border-radius: 999px; background: var(--warn); color: #1a1a1a; font-size: 13px; font-weight: 700; }
+    .sim.on { display: inline-flex; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+    .dot.live { background: var(--good); }
+    .dot.stale { background: var(--warn); }
+
+    main {
+        display: grid;
+        grid-template-columns: 1fr 400px;
+        min-height: 0;
+    }
+    #map { min-height: 300px; background: #16191c; }
+    /* Darkens OpenStreetMap's light tiles to match the page */
+    .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) saturate(0.35) brightness(0.85) contrast(0.9); }
+    /* Slides the car between messages; off while zooming, when Leaflet moves it itself */
+    #map:not(.zooming) .car-marker { transition: transform 0.9s linear; }
+    .leaflet-container .leaflet-control-attribution { background: rgba(22, 25, 28, 0.8); color: var(--muted); }
+    .leaflet-control-attribution a { color: var(--ink); }
+    .leaflet-bar a { background: var(--panel); color: var(--ink); border-color: var(--line); }
+    .leaflet-bar a:hover { background: var(--raised); color: var(--ink); }
+    aside {
+        border-left: 1px solid var(--line);
+        background: var(--panel);
+        overflow-y: auto;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+    }
+    @media (max-width: 860px) {
+        main { grid-template-columns: 1fr; grid-template-rows: 55vh auto; }
+        aside { border-left: none; border-top: 1px solid var(--line); }
+    }
+
+    h2 {
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        margin: 0 0 8px 0;
+        font-weight: 600;
+    }
+
+    /* source picker */
+    .tabs { display: flex; gap: 4px; background: var(--raised); padding: 4px; border-radius: 10px; }
+    .tabs button {
+        flex: 1;
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        padding: 7px 6px;
+        border-radius: 7px;
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+    }
+    .tabs button[aria-selected="true"] { background: var(--gold); color: #1a1a1a; font-weight: 600; }
+    .pane { display: none; margin-top: 10px; }
+    .pane.on { display: flex; flex-direction: column; gap: 8px; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    button.act, label.act, select, input[type="url"], input[type="number"] {
+        background: var(--raised);
+        color: var(--ink);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 7px 12px;
+        font: inherit;
+        font-size: 13px;
+    }
+    button.act { cursor: pointer; }
+    button.act.primary { background: var(--gold); color: #1a1a1a; border-color: var(--gold); font-weight: 600; }
+    button.act:disabled { opacity: 0.5; cursor: default; }
+    input[type="url"] { flex: 1; min-width: 0; }
+    textarea {
+        width: 100%;
+        min-height: 110px;
+        background: #151515;
+        color: var(--ink);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 8px;
+        font: 12px/1.4 var(--mono);
+        resize: vertical;
+    }
+    .note { font-size: 12.5px; color: var(--muted); margin: 0; }
+    .note.err { color: var(--bad); }
+    progress { width: 100%; height: 6px; accent-color: var(--gold); }
+
+    /* source menu */
+    .menu { position: relative; }
+    .menu summary, .more summary { cursor: pointer; list-style: none; color: var(--muted); font-size: 14px; }
+    .menu summary::-webkit-details-marker, .more summary::-webkit-details-marker { display: none; }
+    .menu summary { border: 1px solid var(--line); border-radius: 8px; padding: 5px 14px; }
+    .menu summary:hover, .more summary:hover { color: var(--ink); }
+    .menu-body {
+        position: absolute; right: 0; top: calc(100% + 10px); z-index: 2000;
+        width: min(400px, calc(100vw - 32px)); padding: 16px;
+        background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+    }
+    .more { border-top: 1px solid var(--line); padding-top: 16px; }
+    .more[open] summary { margin-bottom: 12px; }
+    .more summary::before { content: "+ "; }
+    .more[open] summary::before { content: "− "; }
+    .more table { margin-top: 16px; }
+
+    /* readouts */
+    .k, .sub { font-size: 13px; color: var(--muted); }
+    .v { font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .v small { font-size: 14px; font-weight: 400; color: var(--muted); margin-left: 5px; }
+    .hero .v { font-size: 76px; letter-spacing: -0.03em; margin: 2px 0 18px; }
+    .hero .v small { font-size: 20px; letter-spacing: 0; }
+    .fuel-row { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 7px; font-variant-numeric: tabular-nums; }
+    .fuel-row span:first-child { color: var(--muted); }
+    .bar { height: 10px; border-radius: 5px; background: var(--raised); overflow: hidden; margin-bottom: 8px; }
+    .bar div { height: 100%; width: 0; background: var(--gold); border-radius: 5px; transition: width 0.6s; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr 1fr; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 18px 0; gap: 12px; }
+    .stats .v { font-size: 27px; margin-top: 4px; white-space: nowrap; }
+    .stats .v small { font-size: 12px; margin-left: 3px; }
+    .controls { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+    .controls input { accent-color: var(--gold); }
+
+    dl.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13.5px; }
+    dl.facts dt { color: var(--muted); }
+    dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+    .fix-old { color: var(--warn); }
+
+    table.log { width: 100%; border-collapse: collapse; font: 12px/1.35 var(--mono); }
+    table.log th { text-align: left; color: var(--muted); font-weight: 500; padding: 3px 4px; border-bottom: 1px solid var(--line); }
+    table.log td { padding: 3px 4px; border-bottom: 1px solid #2a2a2a; white-space: nowrap; }
+    .t-tel { color: var(--ink); } .t-park { color: var(--gold); } .t-theft { color: var(--bad); }
+    .t-hb, .t-err { color: var(--muted); }
+
+    label.chk { font-size: 13px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+
+    /* map markers */
+    .car-icon { width: 34px; height: 34px; }
+    .car-icon .ring {
+        position: absolute; inset: 0;
+        border-radius: 50%;
+        background: rgba(242, 176, 30, 0.25);
+        border: 2px solid var(--gold);
+    }
+    .car-icon .arrow {
+        position: absolute; left: 50%; top: 50%;
+        width: 0; height: 0;
+        margin: -11px 0 0 -7px;
+        border-left: 7px solid transparent;
+        border-right: 7px solid transparent;
+        border-bottom: 18px solid var(--gold);
+        transform-origin: 7px 11px;
+    }
+    .car-icon.stale .ring { border-style: dashed; background: rgba(150, 150, 150, 0.25); border-color: #999; }
+    .car-icon.stale .arrow { border-bottom-color: #999; }
+    .pin {
+        width: 26px; height: 26px; border-radius: 50%;
+        display: grid; place-items: center;
+        font: 700 13px var(--sans);
+        color: #fff;
+        border: 2px solid #fff;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    }
+    .pin.park { background: #1d5ea6; }
+    .pin.theft { background: #b3261e; }
+    .leaflet-popup-content { font: 13px/1.4 var(--sans); }
+</style>
+</head>
+<body>
+<header>
+    <h1>Ghost Riders</h1>
+    <select id="device" class="single" aria-label="Device" title="Device"><option value="">No device yet</option></select>
+    <span class="spacer"></span>
+    <span class="sim" id="simBadge">SIMULATED GPS</span>
+    <span class="status" id="status"><span class="dot" id="statusDot"></span><span id="statusText">No data yet</span></span>
+    <details class="menu" id="sourceMenu">
+        <summary>Source</summary>
+        <div class="menu-body">
+            <div class="tabs" role="tablist">
+                <button role="tab" aria-selected="true" data-pane="demo">Demo drive</button>
+                <button role="tab" aria-selected="false" data-pane="load">Load messages</button>
+                <button role="tab" aria-selected="false" data-pane="live">Live URL</button>
+            </div>
+
+            <div class="pane on" id="pane-demo">
+                <p class="note">Replays the made-up 2008 Fit drive (cloud/ml/data/fake_drive.csv) along a made-up route on real Lincoln roads.</p>
+                <div class="row">
+                    <button class="act primary" id="demoPlay">Play</button>
+                    <button class="act" id="demoReset">Reset</button>
+                    <select id="demoSpeed" aria-label="Replay speed">
+                        <option value="1">1× (real time)</option>
+                        <option value="10" selected>10×</option>
+                        <option value="30">30×</option>
+                        <option value="100">100×</option>
+                    </select>
+                </div>
+                <progress id="demoProgress" max="1" value="0"></progress>
+            </div>
+
+            <div class="pane" id="pane-load">
+                <p class="note">Paste device messages, one JSON object per line, or the output of <code>az iot hub monitor-events -n &lt;hub&gt; -d &lt;device&gt;</code>.</p>
+                <textarea id="pasteBox" spellcheck="false" placeholder='{"v":1,"id":"sim-0001","t":"tel","seq":1,"ts":1796337600,"lat":40.8202,"lon":-96.7005,"fa":0,"spd":25.0,"rpm":1800,"fuel":62.5,"maf":4.2}'></textarea>
+                <div class="row">
+                    <button class="act primary" id="pasteAdd">Add to map</button>
+                    <label class="act" style="cursor:pointer">Open file…<input type="file" id="fileIn" accept=".json,.txt,.log,.jsonl" hidden></label>
+                    <button class="act" id="clearAll">Clear map</button>
+                </div>
+                <p class="note" id="loadNote"></p>
+            </div>
+
+            <div class="pane" id="pane-live">
+                <p class="note">Polls a URL that returns a JSON array of device messages (or <code>{"messages": [...]}</code>). Meant for the planned dashboard API Function. The server must allow this page's origin (CORS).</p>
+                <div class="row">
+                    <input type="url" id="liveUrl" placeholder="https://<function-app>.azurewebsites.net/api/messages?device=…" aria-label="Messages URL">
+                </div>
+                <div class="row">
+                    <button class="act primary" id="liveStart">Start</button>
+                    <button class="act" id="liveStop" disabled>Stop</button>
+                    <span class="note">every</span>
+                    <input type="number" id="livePeriod" value="10" min="2" max="300" style="width:70px" aria-label="Poll period in seconds">
+                    <span class="note">s</span>
+                </div>
+                <p class="note" id="liveNote"></p>
+            </div>
+        </div>
+    </details>
+</header>
+
+<main>
+    <div id="map" role="region" aria-label="Map of the car's position"></div>
+
+    <aside>
+        <section class="hero">
+            <div class="k">Estimated range</div>
+            <div class="v" id="vRange">–<small>mi</small></div>
+            <div class="fuel-row"><span>Fuel</span><span id="vFuel">–<small>%</small></span></div>
+            <div class="bar"><div id="fuelBar"></div></div>
+            <div class="sub" id="vRangeSrc">&nbsp;</div>
+        </section>
+
+        <section class="stats">
+            <div><div class="k">Speed</div><div class="v" id="vSpd">–<small>mph</small></div></div>
+            <div><div class="k">Engine</div><div class="v" id="vRpm">–<small>rpm</small></div></div>
+            <div><div class="k">Trip MPG</div><div class="v" id="vMpg">–</div></div>
+        </section>
+        <div class="sub" id="vTrip">&nbsp;</div>
+
+        <section class="controls">
+            <label class="chk"><input type="checkbox" id="follow" checked> Follow car</label>
+            <label class="chk"><input type="checkbox" id="showRange"> Range circle</label>
+            <button class="act" id="fitTrack">Fit track</button>
+        </section>
+
+        <details class="more">
+            <summary>Details</summary>
+            <dl class="facts">
+                <dt>Latitude, longitude</dt><dd id="fPos">–</dd>
+                <dt>GPS fix age</dt><dd id="fFix">–</dd>
+                <dt>Last message</dt><dd id="fSeen">–</dd>
+                <dt>Last parked</dt><dd id="fPark">–</dd>
+                <dt>Messages</dt><dd id="fCount">0</dd>
+            </dl>
+            <table class="log">
+                <thead><tr><th>Time</th><th>Type</th><th>Seq</th><th>Speed</th><th>Fuel</th><th>Fix</th></tr></thead>
+                <tbody id="logBody"></tbody>
+            </table>
+
+        </details>
+    </aside>
+</main>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------------------------
+
+// Seconds between tel messages while driving. Source: MS2 E1 / §9.5.
+const TEL_PERIOD_S = 10;
+
+// Fuel tank of the 2008 Fit, US gal. Source: cloud/sql/seed_vehicles.sql (TODO there to confirm).
+const TANK_GAL = 10.8;
+
+// EPA ratings of the 2008 Fit, 5-speed automatic, MPG. Source: FuelEconomy.gov ID 24920.
+const EPA_CITY_MPG = 27;
+const EPA_HWY_MPG = 34;
+
+// City share of EPA's combined rating. Source: cloud/functions/shared/range_model.py
+// (EPA_COMBINED_CITY_SHARE), which uses it before any trip history exists.
+const EPA_COMBINED_CITY_SHARE = 0.55;
+
+// Fuel from air: stoichiometric air-fuel ratio of gasoline, and grams of gasoline per US gal.
+// Source: cloud/ml/fake_drive.py (AIR_FUEL_RATIO, GASOLINE_G_PER_GAL).
+const AIR_FUEL_RATIO = 14.7;
+const GASOLINE_G_PER_GAL = 2799.0;
+
+// A fix older than this is drawn as stale, s. Our choice: 6 missed 10 s updates.
+const STALE_FIX_S = 60;
+
+// The car counts as "live" when its newest message is younger than this, s. E1's 30 s target
+// plus one message period.
+const LIVE_WINDOW_S = 40;
+
+// Meters per statute mile.
+const M_PER_MI = 1609.344;
+
+// Start of the demo route (route.js).
+const DEMO_START = ROUTE[0];
+
+// Miles per degree at Lincoln's latitude (40.8° N): 69.05 mi per degree of latitude, and
+// 69.17 × cos(40.8°) = 52.36 mi per degree of longitude.
+const MI_PER_DEG_LAT = 69.05;
+const MI_PER_DEG_LON = 52.36;
+
+// Made-up drive, one row per 10 s tel message: [spd mph, rpm, fuel %, maf g/s].
+// GENERATED copy of cloud/ml/data/fake_drive.csv (made by cloud/ml/fake_drive.py).
+const FAKE_DRIVE = [[0.0,719,62.75,2.6],[0.0,789,62.75,2.49],[0.0,741,62.75,2.55],[5.5,967,62.75,7.14],[18.2,1549,62.75,18.83],[25.2,1838,62.75,9.36],[25.3,1842,62.75,8.54],[25.3,1889,62.75,8.31],[25.0,1858,62.35,8.93],[24.9,1895,62.35,8.35],[25.2,1883,62.35,8.62],[19.6,1456,62.35,2.88],[7.2,902,62.35,2.49],[0.0,771,62.35,2.46],[0.0,735,62.35,2.54],[0.0,716,62.35,2.4],[6.3,1067,62.35,7.53],[19.8,1608,62.35,19.75],[32.9,1971,62.35,35.22],[40.1,1924,62.35,15.06],[39.8,1979,62.35,13.46],[40.1,1916,62.35,13.31],[39.9,1922,62.35,13.46],[40.3,1932,62.35,13.49],[40.3,1908,62.35,13.94],[39.9,1911,61.96,13.42],[40.5,1922,61.96,14.16],[39.9,1924,61.96,13.01],[40.4,1927,61.96,13.88],[40.1,1944,61.96,13.14],[40.4,1861,61.96,13.71],[31.4,1786,61.96,4.14],[10.7,1051,61.96,2.5],[0.0,756,61.96,2.45],[0.0,768,61.96,2.46],[0.0,756,61.96,2.53],[0.0,764,61.96,2.56],[7.0,1081,61.96,9.48],[22.1,1741,61.96,25.74],[37.7,2151,61.96,40.2],[53.3,2571,61.57,60.3],[61.7,2581,61.57,24.71],[62.4,2595,61.57,21.16],[61.5,2596,61.57,21.9],[62.6,2552,61.57,22.37],[61.6,2570,61.57,23.17],[61.8,2629,61.18,20.86],[61.9,2611,61.18,21.1],[62.0,2600,61.18,21.8],[62.5,2624,61.18,21.29],[61.7,2649,61.18,21.99],[62.0,2600,61.18,22.19],[62.5,2573,61.18,22.31],[61.8,2582,61.18,22.98],[62.0,2613,60.78,21.36],[62.0,2605,60.78,22.58],[61.6,2596,60.78,22.11],[62.2,2625,60.78,22.41],[61.8,2638,60.78,21.47],[62.0,2604,60.78,20.98],[62.3,2639,60.78,22.05],[61.6,2640,60.78,21.21],[62.3,2622,60.39,21.68],[62.1,2575,60.39,21.78],[61.9,2669,60.39,22.0],[58.1,2423,60.39,7.81],[48.7,2226,60.39,6.8],[39.7,2030,60.39,5.18],[34.8,1940,60.39,11.09],[34.4,1957,60.39,11.67],[35.1,1954,60.39,10.81],[35.3,1940,60.39,11.81],[34.9,1908,60.39,12.89],[35.3,1912,60.39,11.57],[34.9,1934,60.39,11.61],[35.2,1905,60.0,11.66],[35.1,1988,60.0,11.66],[27.1,1673,60.0,3.87],[9.7,1011,60.0,2.58],[0.0,778,60.0,2.54],[0.0,695,60.0,2.6],[0.0,773,60.0,2.56],[5.9,970,60.0,7.5],[18.4,1511,60.0,18.04],[25.3,1900,60.0,9.54],[24.6,1853,60.0,8.65],[25.1,1904,60.0,8.37],[24.9,1877,60.0,8.78],[24.8,1883,60.0,9.09],[25.0,1885,60.0,8.65],[18.8,1464,60.0,2.96],[7.1,971,60.0,2.45],[0.0,763,60.0,2.55],[0.0,750,60.0,2.59],[0.0,794,60.0,2.51]];
+
+// Device ID the demo messages carry (the simulator's ID).
+const DEMO_DEVICE = "sim-0001";
+
+// ---------------------------------------------------------------------------------------------
+// Map
+// ---------------------------------------------------------------------------------------------
+
+const map = L.map("map", { zoomControl: true }).setView(DEMO_START, 15);
+
+// OpenStreetMap's standard tiles. The tile usage policy requires this attribution and a real
+// User-Agent / Referer (a browser sends both); fine for a class demo, not for heavy traffic.
+// Source: https://operations.osmfoundation.org/policies/tiles/
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+}).addTo(map);
+
+const trackLine = L.polyline([], { color: "#f2b01e", weight: 4, opacity: 0.85 }).addTo(map);
+const rangeCircle = L.circle(DEMO_START, { radius: 1, color: "#5cc9b5", weight: 1.5, fillOpacity: 0.06, dashArray: "6 6", interactive: false });
+const markerLayer = L.layerGroup().addTo(map);
+let carMarker = null;
+map.on("zoomstart", () => map.getContainer().classList.add("zooming"));
+map.on("zoomend", () => setTimeout(() => map.getContainer().classList.remove("zooming"), 100));
+
+function carIcon(headingDeg, stale) {
+    return L.divIcon({
+        className: "car-marker",
+        iconSize: [34, 34],
+        iconAnchor: [17, 17],
+        html: `<div class="car-icon${stale ? " stale" : ""}" style="position:relative"><div class="ring"></div>` +
+              `<div class="arrow" style="transform:rotate(${headingDeg}deg)"></div></div>`,
+    });
+}
+
+function pinIcon(kind, letter) {
+    return L.divIcon({
+        className: "",
+        iconSize: [26, 26],
+        iconAnchor: [13, 13],
+        html: `<div class="pin ${kind}">${letter}</div>`,
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Message store
+// ---------------------------------------------------------------------------------------------
+
+// Every message seen, keyed by device, seq and ts, so a message sent twice after an outage is
+// kept once (the same rule as the cloud's ingest, E10).
+const store = new Map();
+let selectedDevice = "";
+
+/**
+ * addMessages: Checks and stores device messages, then redraws.
+ * list: message objects (MS2 §9.5 fields)
+ * returns: number of new messages stored
+ */
+function addMessages(list) {
+    let added = 0;
+    for (const raw of list) {
+        const m = normalize(raw);
+        if (!m) {
+            continue;
+        }
+        const key = `${m.id}|${m.seq}|${m.ts}`;
+        if (!store.has(key)) {
+            store.set(key, m);
+            added++;
+        }
+    }
+    if (added > 0) {
+        refreshDevices();
+        render();
+    }
+    return added;
+}
+
+/**
+ * normalize: Keeps a message only if it has the fields this page needs.
+ * raw: one parsed JSON object
+ * returns: the message with numbers as numbers, or null to skip it
+ */
+function normalize(raw) {
+    if (!raw || typeof raw !== "object") {
+        return null;
+    }
+    const t = raw.t;
+    if (!["tel", "park", "theft", "hb", "err"].includes(t)) {
+        return null;
+    }
+    const seq = Number(raw.seq);
+    const ts = Number(raw.ts);
+    if (!Number.isFinite(seq) || !Number.isFinite(ts)) {
+        return null;
+    }
+    const m = { id: String(raw.id || raw._origin || "unknown"), t, seq, ts };
+    for (const k of ["lat", "lon", "fa", "spd", "rpm", "fuel", "maf", "rng", "code"]) {
+        if (raw[k] !== undefined && raw[k] !== null && Number.isFinite(Number(raw[k]))) {
+            m[k] = Number(raw[k]);
+        }
+    }
+    // The board sends 1, and the Demo drive true, when the position is made up
+    if (raw.sim === 1 || raw.sim === true) {
+        m.sim = true;
+    }
+    if (raw.mod !== undefined) {
+        m.mod = String(raw.mod);
+    }
+    // Half a position is dropped, as in cloud/functions/shared/ingest.py.
+    if ((m.lat === undefined) !== (m.lon === undefined)) {
+        delete m.lat;
+        delete m.lon;
+    }
+    return m;
+}
+
+/** Messages of the selected device, oldest first. */
+function deviceMessages() {
+    return [...store.values()]
+        .filter(m => m.id === selectedDevice)
+        .sort((a, b) => a.ts - b.ts || a.seq - b.seq);
+}
+
+function refreshDevices() {
+    const ids = [...new Set([...store.values()].map(m => m.id))].sort();
+    const sel = document.getElementById("device");
+    if (!selectedDevice || !ids.includes(selectedDevice)) {
+        selectedDevice = ids[ids.length - 1] || "";
+    }
+    sel.classList.toggle("single", ids.length < 2);
+    sel.innerHTML = ids.length
+        ? ids.map(id => `<option value="${escapeHtml(id)}"${id === selectedDevice ? " selected" : ""}>${escapeHtml(id)}</option>`).join("")
+        : '<option value="">No device yet</option>';
+}
+
+// ---------------------------------------------------------------------------------------------
+// Calculations
+// ---------------------------------------------------------------------------------------------
+
+/** EPA city/highway blend, harmonic, by city share 0..1 (same as range_model.py). */
+function epaBlendMpg(cityShare) {
+    return 1 / (cityShare / EPA_CITY_MPG + (1 - cityShare) / EPA_HWY_MPG);
+}
+
+/** Gallons burned in one 10 s window at an average air flow of maf g/s. */
+function gallonsIn(mafGps) {
+    return mafGps * TEL_PERIOD_S / AIR_FUEL_RATIO / GASOLINE_G_PER_GAL;
+}
+
+/** Initial compass bearing from a to b, degrees clockwise from north. */
+function bearing(a, b) {
+    const toRad = d => d * Math.PI / 180;
+    const y = Math.sin(toRad(b[1] - a[1])) * Math.cos(toRad(b[0]));
+    const x = Math.cos(toRad(a[0])) * Math.sin(toRad(b[0])) -
+              Math.sin(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.cos(toRad(b[1] - a[1]));
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
+/**
+ * tripStats: Distance, fuel and MPG of the newest trip: the tel messages after the park that
+ *            came before the newest tel. While driving that is the trip in progress; once
+ *            parked it is the trip that just ended.
+ * msgs: the device's messages, oldest first
+ * returns: {miles, gallons, mpg (null if no fuel used yet), ended}
+ */
+function tripStats(msgs) {
+    let lastTel = -1;
+    msgs.forEach((m, i) => { if (m.t === "tel") { lastTel = i; } });
+    let startPark = -1;
+    msgs.forEach((m, i) => { if (m.t === "park" && i < lastTel) { startPark = i; } });
+    const ended = msgs.slice(lastTel + 1).some(m => m.t === "park");
+    const tels = msgs.slice(startPark + 1, lastTel + 1).filter(m => m.t === "tel");
+    let miles = 0;
+    let gallons = 0;
+    for (const m of tels) {
+        // spd and maf are 10 s averages (MS2 §9.5), so each message is one 10 s window.
+        miles += (m.spd || 0) * TEL_PERIOD_S / 3600;
+        gallons += gallonsIn(m.maf || 0);
+    }
+    return { miles, gallons, mpg: gallons > 0 && miles > 0.05 ? miles / gallons : null, ended };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------------------------
+
+function render() {
+    const msgs = deviceMessages();
+    document.getElementById("fCount").textContent = msgs.length;
+
+    // Track: every position from tel messages, in time order.
+    const track = msgs.filter(m => m.t === "tel" && m.lat !== undefined).map(m => [m.lat, m.lon]);
+    trackLine.setLatLngs(track);
+
+    // Parked spots and theft alerts as pins; only the newest parked spot is labeled "P".
+    markerLayer.clearLayers();
+    const parks = msgs.filter(m => m.t === "park" && m.lat !== undefined);
+    parks.forEach((m, i) => {
+        const newest = i === parks.length - 1;
+        L.marker([m.lat, m.lon], { icon: pinIcon("park", newest ? "P" : ""), opacity: newest ? 1 : 0.5, zIndexOffset: newest ? 900 : 0 })
+            .bindPopup(`<b>Parked</b><br>${fmtTime(m.ts)}${m.fa ? `<br>fix ${fmtAge(m.fa)} old` : ""}` +
+                       `${m.fuel !== undefined ? `<br>fuel ${m.fuel.toFixed(1)} %` : ""}`)
+            .addTo(markerLayer);
+    });
+    msgs.filter(m => m.t === "theft" && m.lat !== undefined).forEach(m => {
+        L.marker([m.lat, m.lon], { icon: pinIcon("theft", "!") })
+            .bindPopup(`<b>Theft alert</b><br>${fmtTime(m.ts)}`)
+            .addTo(markerLayer);
+    });
+
+    // Car: the newest message that carries a position (tel, park, theft or hb).
+    const withPos = msgs.filter(m => m.lat !== undefined);
+    const now = withPos[withPos.length - 1];
+    // Once parked, the "P" pin marks the car, so the car marker is hidden.
+    const parked = now && now.t === "park";
+    if (now && !parked) {
+        const here = [now.lat, now.lon];
+        // Heading from the last two different track points, so a stop keeps the last direction.
+        let heading = 0;
+        for (let i = track.length - 1; i > 0; i--) {
+            if (track[i - 1][0] !== here[0] || track[i - 1][1] !== here[1]) {
+                heading = bearing(track[i - 1], here);
+                break;
+            }
+        }
+        const stale = (now.fa || 0) > STALE_FIX_S;
+        if (!carMarker) {
+            carMarker = L.marker(here, { icon: carIcon(heading, stale), zIndexOffset: 1000 }).addTo(map);
+        } else {
+            carMarker.setLatLng(here).setIcon(carIcon(heading, stale));
+        }
+        carMarker.bindPopup(`<b>${escapeHtml(now.id)}</b><br>${now.t} #${now.seq} · ${fmtTime(now.ts)}`);
+        if (document.getElementById("follow").checked) {
+            map.panTo(here, { animate: true, duration: 0.5 });
+        }
+    } else if (carMarker) {
+        map.removeLayer(carMarker);
+        carMarker = null;
+    }
+    document.getElementById("simBadge").classList.toggle("on", Boolean(now && now.sim));
+    const fixEl = document.getElementById("fFix");
+    if (now) {
+        document.getElementById("fPos").textContent = `${now.lat.toFixed(5)}, ${now.lon.toFixed(5)}`;
+        fixEl.textContent = now.fa !== undefined ? fmtAge(now.fa) : "–";
+        fixEl.className = (now.fa || 0) > STALE_FIX_S ? "fix-old" : "";
+    } else {
+        document.getElementById("fPos").textContent = "–";
+        fixEl.textContent = "–";
+    }
+
+    renderReadouts(msgs, now);
+    renderLog(msgs);
+    renderStatus(msgs);
+}
+
+function renderReadouts(msgs, posMsg) {
+    const tels = msgs.filter(m => m.t === "tel");
+    const tel = tels[tels.length - 1];
+    const set = (id, text, unit) => {
+        document.getElementById(id).innerHTML = `${text}${unit ? `<small>${unit}</small>` : ""}`;
+    };
+
+    set("vSpd", tel && tel.spd !== undefined ? tel.spd.toFixed(0) : "–", "mph");
+    set("vRpm", tel && tel.rpm !== undefined ? Math.round(tel.rpm).toLocaleString() : "–", "rpm");
+    set("vFuel", tel && tel.fuel !== undefined ? tel.fuel.toFixed(1) : "–", "%");
+    document.getElementById("fuelBar").style.width = `${tel && tel.fuel !== undefined ? Math.max(0, Math.min(100, tel.fuel)) : 0}%`;
+
+    const trip = tripStats(msgs);
+    set("vMpg", trip.mpg ? trip.mpg.toFixed(1) : "–", "");
+    document.getElementById("vTrip").textContent =
+        trip.miles > 0 ? `${trip.ended ? "Last trip: " : ""}${trip.miles.toFixed(2)} mi · ${trip.gallons.toFixed(3)} gal` : " ";
+
+    // Range: the device's own rng if it sent one, else fuel × tank × the EPA combined blend,
+    // which is what range_model.py uses before any trip history exists.
+    let rangeMi = null;
+    let src = " ";
+    if (tel && tel.rng !== undefined) {
+        rangeMi = tel.rng;
+        src = "Calculated on the device";
+    } else if (tel && tel.fuel !== undefined) {
+        const mpg = epaBlendMpg(EPA_COMBINED_CITY_SHARE);
+        rangeMi = tel.fuel / 100 * TANK_GAL * mpg;
+        src = `${tel.fuel.toFixed(1)} % × ${TANK_GAL} gal × ${mpg.toFixed(1)} MPG (EPA blend)`;
+    }
+    set("vRange", rangeMi !== null ? rangeMi.toFixed(0) : "–", "mi");
+    document.getElementById("vRangeSrc").textContent = src;
+
+    const showRange = document.getElementById("showRange").checked;
+    if (rangeMi !== null && posMsg && showRange) {
+        rangeCircle.setLatLng([posMsg.lat, posMsg.lon]).setRadius(rangeMi * M_PER_MI);
+        if (!map.hasLayer(rangeCircle)) {
+            rangeCircle.addTo(map);
+        }
+    } else if (map.hasLayer(rangeCircle)) {
+        map.removeLayer(rangeCircle);
+    }
+
+    const last = msgs[msgs.length - 1];
+    document.getElementById("fSeen").textContent = last ? `${last.t} #${last.seq}, ${fmtTime(last.ts)}` : "–";
+    const parks = msgs.filter(m => m.t === "park");
+    const park = parks[parks.length - 1];
+    document.getElementById("fPark").textContent = park ? fmtTime(park.ts) : "–";
+}
+
+function renderLog(msgs) {
+    const rows = msgs.slice(-12).reverse().map(m => `<tr>
+        <td>${fmtClock(m.ts)}</td>
+        <td class="t-${m.t}">${m.t}</td>
+        <td>${m.seq}</td>
+        <td>${m.spd !== undefined ? m.spd.toFixed(1) : ""}</td>
+        <td>${m.fuel !== undefined ? m.fuel.toFixed(1) : ""}</td>
+        <td>${m.lat === undefined ? "none" : m.sim ? "sim" : m.fa !== undefined ? fmtAge(m.fa) : "yes"}</td>
+    </tr>`);
+    document.getElementById("logBody").innerHTML = rows.join("");
+}
+
+function renderStatus(msgs) {
+    const dot = document.getElementById("statusDot");
+    const text = document.getElementById("statusText");
+    const last = msgs[msgs.length - 1];
+    if (!last) {
+        dot.className = "dot";
+        text.textContent = "No data yet";
+        return;
+    }
+    const ageS = Date.now() / 1000 - last.ts;
+    if (ageS < LIVE_WINDOW_S) {
+        dot.className = "dot live";
+        text.textContent = last.t === "park" ? "Parked" : "Live";
+    } else {
+        dot.className = "dot stale";
+        text.textContent = `Last seen ${fmtAge(ageS)} ago`;
+    }
+}
+
+// Keeps "last seen" honest when nothing new arrives.
+setInterval(() => renderStatus(deviceMessages()), 5000);
+
+// ---------------------------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------------------------
+
+function fmtTime(ts) {
+    return new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function fmtClock(ts) {
+    return new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function fmtAge(s) {
+    s = Math.max(0, Math.round(s));
+    if (s < 60) { return `${s} s`; }
+    if (s < 3600) { return `${Math.round(s / 60)} min`; }
+    if (s < 86400) { return `${(s / 3600).toFixed(1)} h`; }
+    return `${(s / 86400).toFixed(1)} days`;
+}
+
+function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Parsing pasted or loaded text
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * extractMessages: Finds device messages in text.
+ * Accepts a JSON array, one JSON object per line, or the multi-line objects that
+ * `az iot hub monitor-events` prints ({"event": {"origin": ..., "payload": ...}}).
+ * text: the text to read
+ * returns: {messages, skipped}
+ */
+function extractMessages(text) {
+    const objects = [];
+    const trimmed = text.trim();
+    if (trimmed.startsWith("[")) {
+        try {
+            const arr = JSON.parse(trimmed);
+            if (Array.isArray(arr)) {
+                objects.push(...arr);
+            }
+        } catch (e) {
+            // Not one valid array; fall back to scanning for objects.
+        }
+    }
+    if (objects.length === 0) {
+        objects.push(...scanObjects(text));
+    }
+
+    const messages = [];
+    let skipped = 0;
+    for (const o of objects) {
+        const m = unwrap(o);
+        if (m) {
+            messages.push(m);
+        } else {
+            skipped++;
+        }
+    }
+    return { messages, skipped };
+}
+
+/** Unwraps the az CLI event form; returns a message object or null. */
+function unwrap(o) {
+    if (!o || typeof o !== "object") {
+        return null;
+    }
+    if (o.event && o.event.payload !== undefined) {
+        let p = o.event.payload;
+        if (typeof p === "string") {
+            try {
+                p = JSON.parse(p);
+            } catch (e) {
+                return null;
+            }
+        }
+        if (p && typeof p === "object" && !p.id && o.event.origin) {
+            p._origin = o.event.origin;
+        }
+        return p && p.t ? p : null;
+    }
+    return o.t ? o : null;
+}
+
+/**
+ * scanObjects: Pulls every top-level {...} out of text, counting braces outside strings,
+ * so it handles pretty-printed objects and stray log lines between them.
+ */
+function scanObjects(text) {
+    const found = [];
+    let depth = 0;
+    let start = -1;
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (inString) {
+            if (escaped) { escaped = false; }
+            else if (c === "\\") { escaped = true; }
+            else if (c === '"') { inString = false; }
+            continue;
+        }
+        if (c === '"' && depth > 0) {
+            inString = true;
+        } else if (c === "{") {
+            if (depth === 0) { start = i; }
+            depth++;
+        } else if (c === "}" && depth > 0) {
+            depth--;
+            if (depth === 0) {
+                try {
+                    found.push(JSON.parse(text.slice(start, i + 1)));
+                } catch (e) {
+                    // Not valid JSON: skip it.
+                }
+            }
+        }
+    }
+    return found;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Demo drive
+// ---------------------------------------------------------------------------------------------
+
+/** Route points [lat, lon] and the cumulative miles at each point. */
+function buildDemoRoute() {
+    const cum = [0];
+    for (let i = 1; i < ROUTE.length; i++) {
+        const dLat = (ROUTE[i][0] - ROUTE[i - 1][0]) * MI_PER_DEG_LAT;
+        const dLon = (ROUTE[i][1] - ROUTE[i - 1][1]) * MI_PER_DEG_LON;
+        cum.push(cum[i - 1] + Math.hypot(dLat, dLon));
+    }
+    return { pts: ROUTE, cum };
+}
+
+/** Point on the route after `miles`, going around the loop again at its end. */
+function pointAt(route, miles) {
+    const { pts, cum } = route;
+    miles %= cum[cum.length - 1];
+    if (miles <= 0) { return pts[0]; }
+    for (let i = 1; i < pts.length; i++) {
+        if (miles <= cum[i]) {
+            const f = (miles - cum[i - 1]) / (cum[i] - cum[i - 1]);
+            return [pts[i - 1][0] + f * (pts[i][0] - pts[i - 1][0]), pts[i - 1][1] + f * (pts[i][1] - pts[i - 1][1])];
+        }
+    }
+    return pts[pts.length - 1];
+}
+
+const demo = {
+    route: buildDemoRoute(),
+    index: 0,          // next FAKE_DRIVE row to send
+    miles: 0,          // distance driven so far
+    startTs: 0,        // Unix s of the first message
+    seq: 0,
+    timer: null,
+};
+
+function demoStep() {
+    if (demo.index === 0) {
+        demo.startTs = Math.floor(Date.now() / 1000);
+    }
+    if (demo.index < FAKE_DRIVE.length) {
+        const [spd, rpm, fuel, maf] = FAKE_DRIVE[demo.index];
+        demo.miles += spd * TEL_PERIOD_S / 3600;
+        const [lat, lon] = pointAt(demo.route, demo.miles);
+        demo.seq++;
+        addMessages([{
+            v: 1, id: DEMO_DEVICE, t: "tel", seq: demo.seq,
+            ts: demo.startTs + demo.index * TEL_PERIOD_S,
+            lat: +lat.toFixed(5), lon: +lon.toFixed(5), fa: 0, spd, rpm, fuel, maf, sim: true,
+        }]);
+        demo.index++;
+    } else {
+        // Engine off for 60 s, then one park message (MS2 E2).
+        const last = deviceMessages().filter(m => m.t === "tel").pop();
+        if (!last) {
+            demoPause();
+            return;
+        }
+        demo.seq++;
+        addMessages([{
+            v: 1, id: DEMO_DEVICE, t: "park", seq: demo.seq,
+            ts: demo.startTs + (demo.index - 1) * TEL_PERIOD_S + 60,
+            lat: last.lat, lon: last.lon, fa: 0, fuel: last.fuel, sim: true,
+        }]);
+        demoPause();
+        document.getElementById("demoPlay").disabled = true;
+        document.getElementById("demoPlay").textContent = "Done";
+    }
+    document.getElementById("demoProgress").value = demo.index / FAKE_DRIVE.length;
+}
+
+function demoPlay() {
+    const speed = Number(document.getElementById("demoSpeed").value);
+    demoPause();
+    selectedDevice = DEMO_DEVICE;
+    demoStep();
+    if (demo.index <= FAKE_DRIVE.length && !document.getElementById("demoPlay").disabled) {
+        demo.timer = setInterval(demoStep, TEL_PERIOD_S * 1000 / speed);
+        document.getElementById("demoPlay").textContent = "Pause";
+    }
+}
+
+function demoPause() {
+    clearInterval(demo.timer);
+    demo.timer = null;
+    document.getElementById("demoPlay").textContent = demo.index > 0 ? "Resume" : "Play";
+}
+
+function demoReset() {
+    demoPause();
+    for (const [k, m] of store) {
+        if (m.id === DEMO_DEVICE) {
+            store.delete(k);
+        }
+    }
+    Object.assign(demo, { index: 0, miles: 0, seq: 0, startTs: 0 });
+    document.getElementById("demoPlay").disabled = false;
+    document.getElementById("demoPlay").textContent = "Play";
+    document.getElementById("demoProgress").value = 0;
+    refreshDevices();
+    render();
+    map.setView(DEMO_START, 15);
+}
+
+document.getElementById("demoPlay").addEventListener("click", () => {
+    if (demo.timer) {
+        demoPause();
+    } else {
+        document.getElementById("sourceMenu").open = false;
+        demoPlay();
+    }
+});
+document.getElementById("demoReset").addEventListener("click", demoReset);
+document.getElementById("demoSpeed").addEventListener("change", () => {
+    if (demo.timer) { demoPlay(); }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Load messages
+// ---------------------------------------------------------------------------------------------
+
+function loadText(text, label) {
+    const note = document.getElementById("loadNote");
+    const { messages, skipped } = extractMessages(text);
+    const added = addMessages(messages);
+    note.className = messages.length ? "note" : "note err";
+    note.textContent = messages.length
+        ? `${label}: ${added} new message${added === 1 ? "" : "s"}` +
+          `${messages.length - added ? `, ${messages.length - added} already on the map` : ""}` +
+          `${skipped ? `, ${skipped} skipped (not a device message)` : ""}.`
+        : `${label}: no device messages found.`;
+    fitTrack();
+}
+
+document.getElementById("pasteAdd").addEventListener("click", () => {
+    loadText(document.getElementById("pasteBox").value, "Pasted");
+});
+document.getElementById("fileIn").addEventListener("change", e => {
+    const file = e.target.files[0];
+    if (file) {
+        file.text().then(t => loadText(t, file.name));
+    }
+    e.target.value = "";
+});
+document.getElementById("clearAll").addEventListener("click", () => {
+    demoPause();
+    store.clear();
+    Object.assign(demo, { index: 0, miles: 0, seq: 0, startTs: 0 });
+    document.getElementById("demoPlay").disabled = false;
+    document.getElementById("demoProgress").value = 0;
+    refreshDevices();
+    render();
+});
+
+// ---------------------------------------------------------------------------------------------
+// Live URL
+// ---------------------------------------------------------------------------------------------
+
+const live = { timer: null };
+
+async function livePoll() {
+    const url = document.getElementById("liveUrl").value.trim();
+    const note = document.getElementById("liveNote");
+    try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+        const body = await res.json();
+        const list = Array.isArray(body) ? body : Array.isArray(body.messages) ? body.messages : [];
+        const added = addMessages(list.map(unwrap).filter(Boolean));
+        note.className = "note";
+        note.textContent = `Polled ${new Date().toLocaleTimeString()}: ${list.length} messages, ${added} new.`;
+    } catch (e) {
+        // A network error with no detail is usually CORS: the server must allow this origin.
+        note.className = "note err";
+        note.textContent = `Poll failed: ${e.message}. Check the URL and that the server allows this page (CORS).`;
+    }
+}
+
+document.getElementById("liveStart").addEventListener("click", () => {
+    const url = document.getElementById("liveUrl").value.trim();
+    if (!/^https?:\/\//.test(url)) {
+        document.getElementById("liveNote").textContent = "Enter an http(s) URL first.";
+        return;
+    }
+    const period = Math.max(2, Number(document.getElementById("livePeriod").value) || 10);
+    document.getElementById("liveStart").disabled = true;
+    clearInterval(live.timer);
+    livePoll();
+    live.timer = setInterval(livePoll, period * 1000);
+    document.getElementById("sourceMenu").open = false;
+    document.getElementById("liveStop").disabled = false;
+});
+document.getElementById("liveStop").addEventListener("click", () => {
+    clearInterval(live.timer);
+    live.timer = null;
+    document.getElementById("liveStart").disabled = false;
+    document.getElementById("liveStop").disabled = true;
+});
+
+// ---------------------------------------------------------------------------------------------
+// Controls
+// ---------------------------------------------------------------------------------------------
+
+function fitTrack() {
+    const pts = deviceMessages().filter(m => m.lat !== undefined).map(m => [m.lat, m.lon]);
+    if (pts.length === 1) {
+        map.setView(pts[0], 15);
+    } else if (pts.length > 1) {
+        map.fitBounds(L.latLngBounds(pts), { padding: [40, 40] });
+    }
+}
+
+document.getElementById("fitTrack").addEventListener("click", () => {
+    document.getElementById("follow").checked = false;
+    fitTrack();
+});
+document.getElementById("showRange").addEventListener("change", render);
+document.getElementById("device").addEventListener("change", e => {
+    selectedDevice = e.target.value;
+    render();
+    fitTrack();
+});
+
+document.querySelectorAll(".tabs button").forEach(btn => {
+    btn.addEventListener("click", () => {
+        document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+        document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === `pane-${btn.dataset.pane}`));
+    });
+});
+
+// live_feed.py serves this page and the messages from the same address.
+if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
+    document.getElementById("liveUrl").value = `${location.origin}/messages`;
+}
+
+render();
+</script>
+</body>
+</html>

@@ -38,13 +38,18 @@
 // 60 s matches KEEPALIVE_S in simulator/simulator.py.
 #define MQTT_KEEPALIVE_S 60
 
-// Clock (E16): the modem asks this NTP server for the time (AT+CNTP). Public NTP pool, our
-// choice; TinyGSM's default.
-#define NTP_SERVER "pool.ntp.org"
-// Timezone for AT+CNTP, quarter hours. 0 so the modem's clock holds UTC.
-#define NTP_TIMEZONE 0
-// AT+CNTP result code for "synchronization is successful" (TinyGSM ShowNTPError())
-#define NTP_SYNC_OK 1
+// Clock (E16): the Date line of a web reply, which is always UTC. Not the modem's clock: on Dec 3
+// it gave local time with no timezone, 6 hours off. This page replies with headers only.
+#define TIME_HOST "connectivitycheck.gstatic.com"
+#define TIME_PATH "/generate_204"
+#define TIME_PORT 80
+// Modem socket for the time request. Azure uses socket 0.
+#define TIME_SOCKET 1
+// Seconds to wait for the connection, and milliseconds for the reply (our choice)
+#define TIME_CONNECT_TIMEOUT_S 20
+#define TIME_REPLY_TIMEOUT_MS 10000
+// Characters. Longer reply lines than this are cut short (our choice).
+#define TIME_LINE_MAX 80
 
 // Azure IoT Hub root certificate: DigiCert Global Root G2.
 // Copied from simulator/certs/DigiCertGlobalRootG2.pem (downloaded from cacerts.digicert.com).
@@ -134,6 +139,7 @@ static TrafficBuffer traffic;
 static StreamDebugger debugger(Serial1, traffic);
 TinyGsm modem(debugger);
 static TinyGsmClient tcp(modem);
+static TinyGsmClient timeTcp(modem, TIME_SOCKET);
 static SSLClient tls(&tcp);
 static PubSubClient mqtt(tls);
 
@@ -304,43 +310,68 @@ void modemConnectNetwork() {
     logFailure("data connection failed", 0);
 }
 
+// Reads the reply until its Date line. Returns that line in lower case, or "" if none came.
+static String readDateLine() {
+    String line;
+    unsigned long startMs = millis();
+    while (millis() - startMs < TIME_REPLY_TIMEOUT_MS) {
+        if (!timeTcp.available()) {
+            delay(10);
+            continue;
+        }
+        char c = (char)timeTcp.read();
+        if (c != '\n') {
+            if (line.length() < TIME_LINE_MAX) {
+                line += c;
+            }
+            continue;
+        }
+        line.toLowerCase();
+        if (line.startsWith("date:")) {
+            return line;
+        }
+        line = "";
+    }
+    return "";
+}
+
+// Turns "date: fri, 04 dec 2026 00:24:27 gmt" into UTC Unix seconds. Returns 0 if it is not that.
+static time_t parseDateLine(const String& line) {
+    static const char MONTHS[] = "janfebmaraprmayjunjulaugsepoctnovdec";
+    char month[4] = "";
+    struct tm utc = {};
+    int year = 0;
+    int found = sscanf(line.c_str(), "date: %*3s, %d %3s %d %d:%d:%d", &utc.tm_mday, month, &year,
+                       &utc.tm_hour, &utc.tm_min, &utc.tm_sec);
+    const char* at = strstr(MONTHS, month);
+    if (found != 6 || at == nullptr) {
+        return 0;
+    }
+    utc.tm_mon = (at - MONTHS) / 3;
+    utc.tm_year = year - 1900;
+    // mktime() reads local time, so make local time UTC
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    return mktime(&utc);
+}
+
 bool modemSyncClock() {
     if (!dataConnected) {
         Serial.println("No data connection, clock not set yet");
         return false;
     }
 
-    // NTP over the data connection. If it fails, the modem's clock may still hold network
-    // time, so read it anyway and keep it only if it is a real date.
-    byte ntp = modem.NTPServerSync(NTP_SERVER, NTP_TIMEZONE);
-    if (ntp != NTP_SYNC_OK) {
-        Serial.print("NTP sync failed, code ");
-        Serial.println(ntp);
-    }
-
-    // Same as AT+CCLK?: local time plus the timezone in hours
-    int year, month, day, hour, minute, second;
-    float timezoneHours;
-    if (!modem.getNetworkTime(&year, &month, &day, &hour, &minute, &second, &timezoneHours)) {
-        logFailure("clock read failed", ntp);
+    if (!timeTcp.connect(TIME_HOST, TIME_PORT, TIME_CONNECT_TIMEOUT_S)) {
+        logFailure("time server connect failed", 0);
         return false;
     }
+    timeTcp.print("HEAD " TIME_PATH " HTTP/1.1\r\nHost: " TIME_HOST "\r\n\r\n");
+    String line = readDateLine();
+    timeTcp.stop();
 
-    struct tm clock = {};
-    clock.tm_year = year - 1900;
-    clock.tm_mon = month - 1;
-    clock.tm_mday = day;
-    clock.tm_hour = hour;
-    clock.tm_min = minute;
-    clock.tm_sec = second;
-    // mktime() reads local time; UTC0 makes local time UTC, then the modem's offset is removed
-    setenv("TZ", "UTC0", 1);
-    tzset();
-    time_t utc = mktime(&clock) - (time_t)(timezoneHours * 3600);
-
+    time_t utc = parseDateLine(line);
     if (utc < (time_t)MIN_VALID_UTC) {
-        // A modem that never got the time reports its default date (around 1980)
-        logFailure("clock from modem not set", ntp);
+        logFailure("no time in the reply", 0);
         return false;
     }
 

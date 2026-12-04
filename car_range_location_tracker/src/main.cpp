@@ -16,6 +16,15 @@
 #define GPS_PERIOD_MS 10000
 // Milliseconds between clock sync attempts while the clock is not set yet (our choice)
 #define CLOCK_RETRY_MS 30000
+// Fuel tank of the 2008 Fit, gallons. Source: cloud/sql/seed_vehicles.sql
+#define TANK_GAL 10.8f
+// Predicted MPG: EPA 27/34 blend that range_model.py gives before any trips.
+// TODO(sanskar): use mpg and tank from the latest cfg message (E5).
+#define PREDICTED_MPG 29.8f
+// Position sent, marked simulated, until GPS has a fix: Kiewit Hall, where the demo is, degrees.
+// Source: OpenStreetMap
+#define SIMULATED_LAT 40.82120
+#define SIMULATED_LON -96.69646
 // Bytes. Twice the Arduino loop's 8192, which TLS ran in before; to be tuned.
 #define COMMS_STACK_BYTES 16384
 // Core 1, the same core the Arduino loop uses: the idle watchdog only watches core 0, and
@@ -117,18 +126,24 @@ static void saveNextTel() {
     TelData data;
     data.seq = telSeq++;
     data.ts = (uint32_t)time(nullptr);
-    // Before the first fix the message has no position, which the cloud accepts. If the fix is
-    // lost later, the last one is sent and fa shows how old it is.
+    // If the fix is lost later, the last one is sent and fa shows how old it is.
     xSemaphoreTake(fixLock, portMAX_DELAY);
     data.hasFix = haveFix;
     data.lat = fixLat;
     data.lon = fixLon;
     data.fa = haveFix ? (millis() - fixMs) / 1000 : 0;
     xSemaphoreGive(fixLock);
+    data.simulated = !data.hasFix;
+    if (data.simulated) {
+        data.lat = SIMULATED_LAT;
+        data.lon = SIMULATED_LON;
+        data.hasFix = true;
+    }
     data.spd = row.spd;
     data.rpm = row.rpm;
     data.fuel = row.fuel;
     data.maf = row.maf;
+    data.rng = row.fuel / 100.0f * TANK_GAL * PREDICTED_MPG;
 
     String message;
     if (!buildTel(deviceId.c_str(), data, message)) {

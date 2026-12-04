@@ -19,6 +19,7 @@ struct TelData {
     uint32_t seq;   // message counter; the cloud drops repeats (E10)
     uint32_t ts;    // UTC Unix seconds when the reading was taken (E16)
     bool hasFix;    // false: lat, lon and fa are left out of the message
+    bool simulated; // true: the position is made up, and "sim":1 is added (not in MS2)
     double lat;     // degrees
     double lon;     // degrees
     uint32_t fa;    // GPS fix age, s
@@ -26,6 +27,7 @@ struct TelData {
     uint16_t rpm;   // engine RPM (PID 0x0C)
     float fuel;     // fuel tank level, % (PID 0x2F)
     float maf;      // mass air flow, g/s, 10 s average (PID 0x10)
+    float rng;      // estimated range, miles (E5)
 };
 
 // Writes `data` as one compact JSON tel message (no newlines) into `out`.
