@@ -38,14 +38,26 @@
 #define CAN_TX_QUEUE_LEN 5
 #define CAN_RX_QUEUE_LEN 10
 #define KMH_TO_MPH 0.621371f
+// Bus-offs in a row, with no good reply between, before CAN pauses (our choice)
+#define CAN_BUS_OFF_LIMIT 3
+// Milliseconds CAN stays silent after that, so a wiring fault or wrong bitrate does not keep
+// putting error frames on the car's bus (our choice)
+#define CAN_PAUSE_MS 60000
 
 static bool driverRunning = false;
+// True if the driver could not be installed at all; then CAN is never tried again
+static bool driverBroken = false;
 static bool everAnswered = false;
 // Whether PID 0x20 has been read yet, and what it said about fuel level
 static bool fuelChecked = false;
 static bool fuelSupported = false;
+// Bus-offs since the last good reply; while paused, millis() when the pause started
+static int busOffStreak = 0;
+static bool paused = false;
+static unsigned long pauseStartMs = 0;
 
-bool canBegin() {
+// Installs and starts the TWAI driver. Returns false (and logs why) on failure.
+static bool startDriver() {
     twai_general_config_t general =
         TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)CAN_TX_PIN, (gpio_num_t)CAN_RX_PIN,
                                     TWAI_MODE_NORMAL);
@@ -74,28 +86,72 @@ bool canBegin() {
     return true;
 }
 
-// Restarts the controller after bus-off. A request with no car on the bus (no ACK) only makes
-// the controller error passive, but real bus faults can take it bus-off.
-static void recoverIfNeeded() {
+bool canBegin() {
+    if (!startDriver()) {
+        driverBroken = true;
+        return false;
+    }
+    return true;
+}
+
+// Returns true if the controller may send now, and handles bus-off. With no other node on the
+// bus a request only goes unacknowledged, which makes the controller error passive but not
+// bus-off; bus-off means the board cannot read back what it sends (wiring, transceiver power,
+// no termination) or the bitrate is wrong.
+// After bus-off the driver is removed and installed again on the next call, not restarted with
+// twai_initiate_recovery(): in this ESP-IDF (4.4) recovery resets the driver's sent-frame count
+// while a frame can still be in the controller, and its later interrupt fails an assert in
+// twai.c ("tx_msg_count >= 0") and resets the board (seen on the bench, Dec 9).
+// After CAN_BUS_OFF_LIMIT bus-offs in a row it stays silent for CAN_PAUSE_MS. Only the first
+// bus-off of a streak and each pause are logged.
+static bool readyToSend() {
+    if (!driverRunning) {
+        if (driverBroken) {
+            return false;
+        }
+        if (paused) {
+            if (millis() - pauseStartMs < CAN_PAUSE_MS) {
+                return false;
+            }
+            paused = false;
+            busOffStreak = 0;
+        }
+        // On failure try again next call; startDriver() logs why
+        startDriver();
+        return false;
+    }
+
     twai_status_info_t status;
     if (twai_get_status_info(&status) != ESP_OK) {
-        return;
+        return false;
     }
     if (status.state == TWAI_STATE_BUS_OFF) {
-        logError("can", "bus off", (int)status.tx_error_counter, "too many bus errors", "");
-        twai_initiate_recovery();
-    } else if (status.state == TWAI_STATE_STOPPED) {
-        // Recovery finished; the controller waits stopped until started again
-        twai_start();
+        busOffStreak++;
+        if (busOffStreak == 1) {
+            logError("can", "bus off", (int)status.tx_error_counter,
+                     "sent bits not read back: check wiring, CAN Pal power, termination, bitrate",
+                     "");
+        }
+        if (busOffStreak >= CAN_BUS_OFF_LIMIT) {
+            paused = true;
+            pauseStartMs = millis();
+            logError("can", "paused 60 s", busOffStreak, "bus off again and again", "");
+        }
+        // Allowed in bus-off; frees the interrupt, so no late frame interrupt can follow
+        twai_driver_uninstall();
+        driverRunning = false;
+        return false;
     }
+    // A request still waiting means nothing acknowledged it (no car): the controller keeps
+    // resending it by itself, so do not queue another behind it.
+    return status.state == TWAI_STATE_RUNNING && status.msgs_to_tx == 0;
 }
 
 // Sends one service 01 request and waits for its reply. On success copies the reply's data
 // bytes (A, B, ...) into `data` and returns how many there are; returns 0 on no reply.
 static int requestPid(uint8_t pid, uint8_t* data, int maxBytes) {
-    // Drop stale frames: an unanswered earlier request (no car) would block the queue, and
-    // late replies to it must not be read as this one's.
-    twai_clear_transmit_queue();
+    // Drop late replies to an earlier request, so they are not read as this one's. The transmit
+    // queue is not cleared: in this ESP-IDF that has the same sent-frame count race as recovery.
     twai_clear_receive_queue();
 
     twai_message_t request = {};
@@ -135,6 +191,7 @@ static int requestPid(uint8_t pid, uint8_t* data, int maxBytes) {
             count = maxBytes;
         }
         memcpy(data, &reply.data[3], count);
+        busOffStreak = 0;
         if (!everAnswered) {
             everAnswered = true;
             Serial.println("CAN: the car answered");
@@ -163,7 +220,9 @@ bool obdRead(ObdReading* out) {
     if (!driverRunning) {
         return false;
     }
-    recoverIfNeeded();
+    if (!readyToSend()) {
+        return false;
+    }
 
     uint8_t data[2];
     // RPM first: with no car or the ignition off, stop after one wasted wait
