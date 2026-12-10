@@ -7,11 +7,14 @@
 #include "gps.h"
 #include "messages.h"
 #include "fake_drive.h"
+#include "can_obd.h"
 
 // Milliseconds between messages (E1)
 #define MESSAGE_PERIOD_MS 10000
 // Milliseconds to wait before trying a failed send again (our choice)
 #define SEND_RETRY_DELAY_MS 2000
+// Milliseconds between OBD-II reads; tel sends the average of the last 10 (E1, E3)
+#define OBD_PERIOD_MS 1000
 // Milliseconds between GPS reads (E1)
 #define GPS_PERIOD_MS 10000
 // Milliseconds between clock sync attempts while the clock is not set yet (our choice)
@@ -21,8 +24,8 @@
 // Predicted MPG: EPA 27/34 blend that range_model.py gives before any trips.
 // TODO(sanskar): use mpg and tank from the latest cfg message (E5).
 #define PREDICTED_MPG 29.8f
-// Position sent, marked simulated, until GPS has a fix: Kiewit Hall, where the demo is, degrees.
-// Source: OpenStreetMap
+// Position sent with the made-up drive, marked simulated, until GPS has a fix: Kiewit Hall,
+// where the demo is, degrees. Source: OpenStreetMap. Real car data never gets a made-up position.
 #define SIMULATED_LAT 40.82120
 #define SIMULATED_LON -96.69646
 // Bytes. Twice the Arduino loop's 8192, which TLS ran in before; to be tuned.
@@ -41,9 +44,16 @@ unsigned long lastSendMs = 0;
 // Next tel sequence number (E10). Starts at 0 after each restart; the cloud tells repeats
 // apart by sequence number and timestamp together.
 uint32_t telSeq = 0;
-// Next row of the made-up drive. TODO(sanskar): replace with real OBD-II readings once CAN
-// works (E3).
+// Next row of the made-up drive. It is only played while the car has never answered since
+// startup (bench, demo backup), and is marked "sim":1.
 size_t driveRow = 0;
+unsigned long lastObdMs = 0;
+
+// OBD-II readings since the last tel message. Only loop() uses them.
+static float spdSum = 0;
+static float mafSum = 0;
+static int obdSamples = 0;
+static ObdReading lastObd = {};
 bool waitingForClockShown = false;
 
 // Last good GPS position. The comms task writes it and loop() reads it, so only one may use it
@@ -117,13 +127,59 @@ void commsTask(void* unused) {
     }
 }
 
-// Builds the next tel message from the made-up drive and saves it to the flash queue.
-static void saveNextTel() {
+// Reads the car once and adds the reading to this 10 s window's averages
+static void readObd() {
+    ObdReading reading;
+    if (!obdRead(&reading)) {
+        return;
+    }
+    spdSum += reading.spdMph;
+    mafSum += reading.mafGps;
+    obdSamples++;
+    lastObd = reading;
+}
+
+// Fills the car data of `data` from this window's OBD-II readings, or from the made-up drive
+// if the car has never answered. Returns false if there is nothing to send: the car answered
+// before but not in this window (ignition off), or the engine is off (tel only while
+// RPM > 0, E1).
+static bool fillCarData(TelData& data) {
+    if (obdSamples > 0) {
+        // spd and maf are 10 s averages, rpm and fuel the latest reading (MS2 §9.5)
+        data.spd = spdSum / obdSamples;
+        data.maf = mafSum / obdSamples;
+        data.rpm = lastObd.rpm;
+        data.hasFuel = lastObd.hasFuel;
+        data.fuel = lastObd.fuelPct;
+        data.simulated = false;
+        spdSum = 0;
+        mafSum = 0;
+        obdSamples = 0;
+        return data.rpm > 0;
+    }
+    if (obdEverAnswered()) {
+        return false;
+    }
+
     const FakeDriveRow& row = FAKE_DRIVE[driveRow];
     // Plays the drive in order, then starts over (fuel jumps back up at the restart)
     driveRow = (driveRow + 1) % FAKE_DRIVE_ROWS;
+    data.spd = row.spd;
+    data.rpm = row.rpm;
+    data.hasFuel = true;
+    data.fuel = row.fuel;
+    data.maf = row.maf;
+    data.simulated = true;
+    return true;
+}
 
+// Builds the next tel message and saves it to the flash queue.
+static void saveNextTel() {
     TelData data;
+    if (!fillCarData(data)) {
+        return;
+    }
+    // Only numbers sent messages, so the cloud sees no gaps while the car is off
     data.seq = telSeq++;
     data.ts = (uint32_t)time(nullptr);
     // If the fix is lost later, the last one is sent and fa shows how old it is.
@@ -133,17 +189,14 @@ static void saveNextTel() {
     data.lon = fixLon;
     data.fa = haveFix ? (millis() - fixMs) / 1000 : 0;
     xSemaphoreGive(fixLock);
-    data.simulated = !data.hasFix;
-    if (data.simulated) {
+    // The made-up drive gets a made-up position until GPS has a fix. Real car data without a
+    // fix is sent with no position, which the cloud accepts.
+    if (data.simulated && !data.hasFix) {
         data.lat = SIMULATED_LAT;
         data.lon = SIMULATED_LON;
         data.hasFix = true;
     }
-    data.spd = row.spd;
-    data.rpm = row.rpm;
-    data.fuel = row.fuel;
-    data.maf = row.maf;
-    data.rng = row.fuel / 100.0f * TANK_GAL * PREDICTED_MPG;
+    data.rng = data.fuel / 100.0f * TANK_GAL * PREDICTED_MPG;
 
     String message;
     if (!buildTel(deviceId.c_str(), data, message)) {
@@ -173,6 +226,8 @@ void setup() {
 
     errorLogBegin();
     storageBegin();
+    // On failure the board still runs, playing the made-up drive (logged by canBegin())
+    canBegin();
 
     // Must exist before the comms task starts, because both tasks use it
     fixLock = xSemaphoreCreateMutex();
@@ -203,6 +258,12 @@ void loop() {
         // setup() stopped early, so there is nothing to send
         delay(10);
         return;
+    }
+
+    // Read the car every second (E3)
+    if (millis() - lastObdMs >= OBD_PERIOD_MS) {
+        lastObdMs = millis();
+        readObd();
     }
 
     // One tel every 10 s, saved even while the modem is reconnecting (E1, E10)
