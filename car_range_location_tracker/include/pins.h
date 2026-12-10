@@ -10,8 +10,12 @@
 #define MODEM_PWRKEY_PIN 4   // drives transistor Q4, so HIGH presses the modem's PWRKEY
 #define MODEM_DTR_PIN 25     // modem DTR, LOW keeps the modem awake
 
-// CAN pins (Adafruit CAN Pal). Our choice: free GPIOs brought out on the T-SIM7000G header and
-// not used above (SD card 2/13/14/15, LED 12 and battery ADC 35 are taken by the board).
-// Wiring to the CAN Pal checked by Evan on 2026-12-09.
-#define CAN_TX_PIN 32  // ESP32 TWAI TX -> CAN Pal TX input
-#define CAN_RX_PIN 33  // CAN Pal RX output -> ESP32 TWAI RX
+// Car wiring (not ESP32 pins, the firmware does not use these).
+// From SparkFun CAB-10087 product page table and pinout diagram:
+//   DE9 pin 3 = CAN H (OBD-II pin 6), goes to CAN Pal CANH
+//   DE9 pin 5 = CAN L (OBD-II pin 14), goes to CAN Pal CANL
+//   DE9 pin 1 = signal ground (OBD-II pin 5), goes to CAN Pal GND
+
+// CAN pins
+#define CAN_RX_PIN 32   
+#define CAN_TX_PIN 33
