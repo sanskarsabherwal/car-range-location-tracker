@@ -29,6 +29,14 @@ void modemConnectMQTT(const char* deviceId);
 // Keeps the MQTT connection alive. Call this as often as possible.
 void mqttLoop();
 
+// Returns the signal quality, same as AT+CSQ: 0-31, or 99 if there is no signal or it is
+// unknown. Only the comms task may call this.
+int modemSignalQuality();
+
+// Power cycles the modem, then joins the network and logs in to Azure again (modem watchdog,
+// E14). Can take several minutes.
+void modemRestart();
+
 // Sends one MQTT message to `topic`. Logs in again first if the connection dropped.
 // Returns true if it was sent, false if it should be tried again.
 bool mqttPublish(const char* topic, const char* payload);

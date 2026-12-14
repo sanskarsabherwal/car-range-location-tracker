@@ -22,10 +22,10 @@ bool buildTel(const char* deviceId, const TelData& data, String& out) {
     char buffer[MSG_MAX_BYTES + 1];
     int length = snprintf(buffer, sizeof(buffer),
                           "{\"v\":%d,\"id\":\"%s\",\"t\":\"tel\",\"seq\":%lu,\"ts\":%lu,%s"
-                          "\"spd\":%.1f,\"rpm\":%u,\"maf\":%.2f%s%s}",
+                          "\"spd\":%.1f,\"rpm\":%u,\"maf\":%.2f%s}",
                           MSG_VERSION, deviceId, (unsigned long)data.seq,
                           (unsigned long)data.ts, position, data.spd, (unsigned)data.rpm,
-                          data.maf, fuel, data.simulated ? ",\"sim\":1" : "");
+                          data.maf, fuel);
 
     // snprintf returns the length it wanted to write, so a cut-off message shows up here
     if (length < 0 || length > MSG_MAX_BYTES) {

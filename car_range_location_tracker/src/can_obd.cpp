@@ -260,3 +260,11 @@ bool obdRead(ObdReading* out) {
 bool obdEverAnswered() {
     return everAnswered;
 }
+
+bool obdFuelChecked() {
+    return fuelChecked;
+}
+
+bool obdFuelSupported() {
+    return fuelSupported;
+}

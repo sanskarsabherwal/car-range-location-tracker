@@ -419,6 +419,21 @@ void mqttLoop() {
     mqtt.loop();
 }
 
+int modemSignalQuality() {
+    return modem.getSignalQuality();
+}
+
+void modemRestart() {
+    // Close the old TLS connection while the modem can still answer, so the next login does
+    // not think it is still connected
+    tls.stop();
+    modemPowerCycle();
+    dataConnected = false;
+    failedLogins = 0;
+    modemConnectNetwork();
+    mqttLogin();
+}
+
 bool mqttPublish(const char* topic, const char* payload) {
     if (!mqtt.connected()) {
         Serial.print("MQTT disconnected, state: ");

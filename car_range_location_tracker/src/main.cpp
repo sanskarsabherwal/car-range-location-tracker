@@ -6,8 +6,10 @@
 #include "storage.h"
 #include "gps.h"
 #include "messages.h"
-#include "fake_drive.h"
 #include "can_obd.h"
+#include "watchdog.h"
+#include "debug_menu.h"
+#include "config.h"
 
 // Milliseconds between messages (E1)
 #define MESSAGE_PERIOD_MS 10000
@@ -24,10 +26,6 @@
 // Predicted MPG: EPA 27/34 blend that range_model.py gives before any trips.
 // TODO(sanskar): use mpg and tank from the latest cfg message (E5).
 #define PREDICTED_MPG 29.8f
-// Position sent with the made-up drive, marked simulated, until GPS has a fix: Kiewit Hall,
-// where the demo is, degrees. Source: OpenStreetMap. Real car data never gets a made-up position.
-#define SIMULATED_LAT 40.82120
-#define SIMULATED_LON -96.69646
 // Bytes. Twice the Arduino loop's 8192, which TLS ran in before; to be tuned.
 #define COMMS_STACK_BYTES 16384
 // Core 1, the same core the Arduino loop uses: the idle watchdog only watches core 0, and
@@ -44,9 +42,6 @@ unsigned long lastSendMs = 0;
 // Next tel sequence number (E10). Starts at 0 after each restart; the cloud tells repeats
 // apart by sequence number and timestamp together.
 uint32_t telSeq = 0;
-// Next row of the made-up drive. It is only played while the car has never answered since
-// startup (bench, demo backup), and is marked "sim":1.
-size_t driveRow = 0;
 unsigned long lastObdMs = 0;
 
 // OBD-II readings since the last tel message. Only loop() uses them.
@@ -65,9 +60,33 @@ static float fixLon = 0;
 // millis() when the position was read
 static unsigned long fixMs = 0;
 
+// millis() of the last message Azure accepted. Written by the comms task, read by the debug
+// menu; a 32-bit write is atomic on the ESP32, so no lock.
+static volatile bool everSent = false;
+static volatile unsigned long lastSentMs = 0;
+// millis() when the comms task last finished a pass of its loop. The loop task restarts the
+// board if this gets older than COMMS_HANG_RESTART_MS (a modem call that never returns, E14).
+static volatile unsigned long commsAliveMs = 0;
+
 // True once the ESP32 clock holds real UTC time (E16)
 static bool clockIsSet() {
     return time(nullptr) >= (time_t)MIN_VALID_UTC;
+}
+
+// Fills the debug menu's status ("s" command) from this file's state
+static void fillDebugStatus(DebugStatus& status) {
+    status.clockSet = clockIsSet();
+    status.everSent = everSent;
+    // Shared value first, then millis(), so the difference cannot wrap
+    unsigned long sentMs = lastSentMs;
+    status.lastSentAgeS = (millis() - sentMs) / 1000;
+    if (fixLock == nullptr) {
+        return;
+    }
+    xSemaphoreTake(fixLock, portMAX_DELAY);
+    status.gpsFix = haveFix;
+    status.gpsFixAgeS = (millis() - fixMs) / 1000;
+    xSemaphoreGive(fixLock);
 }
 
 // The only code that uses the modem. Sends saved messages oldest first, and moves on to the
@@ -80,24 +99,60 @@ void commsTask(void* unused) {
     modemSyncClock();
     modemConnectMQTT(deviceId.c_str());
 
+    // Watched only from here: the start-up above can take minutes (joining the network)
+    watchdogWatchThisTask();
+
     String message;
     unsigned long lastGpsMs = 0;
     unsigned long lastClockTryMs = millis();
+    // Last successful publish or modem restart, for the modem watchdog
+    unsigned long lastModemOkMs = millis();
     while (true) {
+        watchdogFeed();
+        commsAliveMs = millis();
+
         // Runs every pass so Azure's replies are read right away
         mqttLoop();
 
         // Messages wait for real time (see loop()), so keep trying until the clock is set
         if (!clockIsSet() && millis() - lastClockTryMs >= CLOCK_RETRY_MS) {
             lastClockTryMs = millis();
+            // Can wait up to 20 s to connect plus 10 s for the reply (modem_mqtt.cpp)
+            watchdogPause();
             modemSyncClock();
+            watchdogResume();
         }
 
         if (queuePeek(message)) {
-            if (mqttPublish(topic.c_str(), message.c_str())) {
+            // A publish can rejoin the network first, which can take minutes. If it never
+            // returns, loop() restarts the board (COMMS_HANG_RESTART_MS).
+            watchdogPause();
+            bool sent = mqttPublish(topic.c_str(), message.c_str());
+            watchdogResume();
+            if (sent) {
                 queueMarkSent();
+                lastSentMs = millis();
+                everSent = true;
+                lastModemOkMs = millis();
             } else {
                 delay(SEND_RETRY_DELAY_MS);
+            }
+        }
+
+        // Modem watchdog (E14): messages are waiting, nothing went out for MODEM_WATCHDOG_MS,
+        // yet the modem reports signal, so the modem itself is likely stuck. With no signal a
+        // restart would not help, so it only checks again later.
+        if (queueCount() > 0 && millis() - lastModemOkMs >= MODEM_WATCHDOG_MS) {
+            lastModemOkMs = millis();
+            int signal = modemSignalQuality();
+            // 99 = no signal or unknown, 0 = weakest (AT+CSQ)
+            if (signal > 0 && signal != 99) {
+                logError("main", "modem watchdog: power cycling modem", signal,
+                         "no publish for 5 min with signal", "");
+                watchdogPause();
+                modemRestart();
+                watchdogResume();
+                lastModemOkMs = millis();
             }
         }
         if (millis() - lastGpsMs >= GPS_PERIOD_MS) {
@@ -139,10 +194,9 @@ static void readObd() {
     lastObd = reading;
 }
 
-// Fills the car data of `data` from this window's OBD-II readings, or from the made-up drive
-// if the car has never answered. Returns false if there is nothing to send: the car answered
-// before but not in this window (ignition off), or the engine is off (tel only while
-// RPM > 0, E1).
+// Fills the car data of `data` from this window's OBD-II readings. Returns false if there is
+// nothing to send: the car did not answer in this window (not plugged in, ignition off), or
+// the engine is off (tel only while RPM > 0, E1).
 static bool fillCarData(TelData& data) {
     if (obdSamples > 0) {
         // spd and maf are 10 s averages, rpm and fuel the latest reading (MS2 §9.5)
@@ -151,26 +205,12 @@ static bool fillCarData(TelData& data) {
         data.rpm = lastObd.rpm;
         data.hasFuel = lastObd.hasFuel;
         data.fuel = lastObd.fuelPct;
-        data.simulated = false;
         spdSum = 0;
         mafSum = 0;
         obdSamples = 0;
         return data.rpm > 0;
     }
-    if (obdEverAnswered()) {
-        return false;
-    }
-
-    const FakeDriveRow& row = FAKE_DRIVE[driveRow];
-    // Plays the drive in order, then starts over (fuel jumps back up at the restart)
-    driveRow = (driveRow + 1) % FAKE_DRIVE_ROWS;
-    data.spd = row.spd;
-    data.rpm = row.rpm;
-    data.hasFuel = true;
-    data.fuel = row.fuel;
-    data.maf = row.maf;
-    data.simulated = true;
-    return true;
+    return false;
 }
 
 // Builds the next tel message and saves it to the flash queue.
@@ -189,13 +229,7 @@ static void saveNextTel() {
     data.lon = fixLon;
     data.fa = haveFix ? (millis() - fixMs) / 1000 : 0;
     xSemaphoreGive(fixLock);
-    // The made-up drive gets a made-up position until GPS has a fix. Real car data without a
-    // fix is sent with no position, which the cloud accepts.
-    if (data.simulated && !data.hasFix) {
-        data.lat = SIMULATED_LAT;
-        data.lon = SIMULATED_LON;
-        data.hasFix = true;
-    }
+    // Without a fix the message has no position, which the cloud accepts
     data.rng = data.fuel / 100.0f * TANK_GAL * PREDICTED_MPG;
 
     String message;
@@ -225,8 +259,11 @@ void setup() {
     topic = "devices/" + deviceId + "/messages/events/";
 
     errorLogBegin();
+    // After errorLogBegin(), so a watchdog or crash restart can be saved (E14)
+    watchdogRecordResetReason();
+    watchdogBegin();
     storageBegin();
-    // On failure the board still runs, playing the made-up drive (logged by canBegin())
+    // On failure the board still runs, without car data (logged by canBegin())
     canBegin();
 
     // Must exist before the comms task starts, because both tasks use it
@@ -236,28 +273,39 @@ void setup() {
         return;
     }
 
+    // Start-up counts as a pass, so the hang check gives it the full COMMS_HANG_RESTART_MS
+    commsAliveMs = millis();
     BaseType_t started = xTaskCreatePinnedToCore(commsTask, "comms", COMMS_STACK_BYTES, nullptr,
                                                  COMMS_PRIORITY, nullptr, COMMS_CORE);
     if (started != pdPASS) {
         logError("main", "comms task did not start", (int)started, "not enough memory", "");
     }
+    // setup() and loop() run in the Arduino loop task. Watched from here, not earlier, because
+    // mounting flash the first time can take longer than WATCHDOG_TIMEOUT_S.
+    watchdogWatchThisTask();
 }
 
 void loop() {
-    // Type "l" in the monitor to print the saved error log, "c" to clear it
-    if (Serial.available()) {
-        char key = Serial.read();
-        if (key == 'l') {
-            errorLogPrint();
-        } else if (key == 'c') {
-            errorLogClear();
-        }
-    }
+    watchdogFeed();
+
+    // Type "h" in the monitor for the list of commands
+    debugMenuCheck(fillDebugStatus);
 
     if (fixLock == nullptr) {
         // setup() stopped early, so there is nothing to send
         delay(10);
         return;
+    }
+
+    // The comms task pauses the task watchdog during modem calls that may take minutes; this
+    // catches one that never returns (E14). A restart also restarts the modem start-up.
+    // Read the shared value before millis(): the other way round, a write in between would
+    // make the difference wrap to a huge number and restart the board for nothing
+    unsigned long aliveMs = commsAliveMs;
+    if (millis() - aliveMs >= COMMS_HANG_RESTART_MS) {
+        logError("main", "comms task stuck, restarting", 0, "modem call never returned", "");
+        Serial.flush();
+        esp_restart();
     }
 
     // Read the car every second (E3)

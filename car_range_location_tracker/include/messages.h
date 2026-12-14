@@ -19,7 +19,6 @@ struct TelData {
     uint32_t seq;   // message counter; the cloud drops repeats (E10)
     uint32_t ts;    // UTC Unix seconds when the reading was taken (E16)
     bool hasFix;    // false: lat, lon and fa are left out of the message
-    bool simulated; // true: the position or the car data is made up; adds "sim":1 (not in MS2)
     double lat;     // degrees
     double lon;     // degrees
     uint32_t fa;    // GPS fix age, s

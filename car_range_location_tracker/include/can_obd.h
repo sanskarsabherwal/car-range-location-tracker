@@ -23,3 +23,9 @@ bool obdRead(ObdReading* out);
 
 // True once the car has answered at least one request since startup
 bool obdEverAnswered();
+
+// True once the car has said whether it supports fuel level (PID 0x20 read)
+bool obdFuelChecked();
+
+// True if the car supports fuel level (PID 0x2F). Only meaningful once obdFuelChecked().
+bool obdFuelSupported();
