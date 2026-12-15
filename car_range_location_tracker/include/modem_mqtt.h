@@ -21,7 +21,13 @@ void modemConnectNetwork();
 // Sets the clock to UTC from the network (E16). Call after modemConnectNetwork().
 bool modemSyncClock();
 
-// Logs in to Azure IoT Hub (MQTT over TLS on the ESP32)
+// Called with each message the cloud sends the device (payload is not zero-terminated)
+typedef void (*CloudMessageHandler)(const char* payload, unsigned int length);
+
+// Sets who gets cloud messages. Call before modemConnectMQTT().
+void modemSetCloudHandler(CloudMessageHandler handler);
+
+// Logs in to Azure IoT Hub (MQTT over TLS on the ESP32) and subscribes to cloud messages
 void modemConnectMQTT(const char* deviceId);
 
 // Keeps the MQTT connection alive. Call as often as possible.

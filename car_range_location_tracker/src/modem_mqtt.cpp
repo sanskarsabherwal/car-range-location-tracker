@@ -34,6 +34,9 @@
 #define IOTHUB_API_VERSION "2021-04-12"
 // The SAS token login is longer than PubSubClient's default 256-byte packet
 #define MQTT_BUFFER_SIZE 512
+// QoS for cloud-to-device messages: IoT Hub delivers at most QoS 1 ("Communicate with an IoT
+// hub using the MQTT protocol", learn.microsoft.com, "Receive cloud-to-device messages")
+#define CLOUD_SUBSCRIBE_QOS 1
 // Seconds between MQTT pings. PubSubClient's default is 15 s, too short over cellular.
 // 60 s matches KEEPALIVE_S in simulator/simulator.py.
 #define MQTT_KEEPALIVE_S 60
@@ -142,6 +145,10 @@ static TinyGsmClient tcp(modem);
 static TinyGsmClient timeTcp(modem, TIME_SOCKET);
 static SSLClient tls(&tcp);
 static PubSubClient mqtt(tls);
+static CloudMessageHandler cloudHandler = nullptr;
+// devices/<id>/messages/devicebound/# (same Microsoft doc); # also matches the property list
+// IoT Hub appends to the topic
+static String cloudTopic;
 
 // Saved by modemConnectMQTT() so mqttPublish() can log in again if the connection drops
 static String mqttDeviceId;
@@ -395,6 +402,11 @@ static bool mqttLogin() {
     if (mqtt.connect(mqttDeviceId.c_str(), mqttUsername.c_str(), SAS_TOKEN)) {
         Serial.println("Connected to Azure IoT Hub");
         failedLogins = 0;
+        // Logging in again starts a clean session, so subscribe after every login
+        if (!mqtt.subscribe(cloudTopic.c_str(), CLOUD_SUBSCRIBE_QOS)) {
+            logError("modem_mqtt", "subscribe to cloud messages failed", ERR_MQTT_SUBSCRIBE,
+                     "unknown", "MQTT state " + String(mqtt.state()));
+        }
         return true;
     }
     failedLogins++;
@@ -404,6 +416,18 @@ static bool mqttLogin() {
     return false;
 }
 
+// Passes a message from the cloud on to the handler. Runs inside mqtt.loop(), in commsTask.
+static void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
+    (void)topic;
+    if (cloudHandler != nullptr) {
+        cloudHandler((const char*)payload, length);
+    }
+}
+
+void modemSetCloudHandler(CloudMessageHandler handler) {
+    cloudHandler = handler;
+}
+
 void modemConnectMQTT(const char* deviceId) {
     // The ESP32 checks Azure's certificate; never use setInsecure()
     tls.setCACert(AZURE_CA_CERT);
@@ -411,6 +435,8 @@ void modemConnectMQTT(const char* deviceId) {
     mqtt.setServer(IOTHUB_HOST, IOTHUB_PORT);
     mqtt.setBufferSize(MQTT_BUFFER_SIZE);
     mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
+    mqtt.setCallback(onMqttMessage);
+    cloudTopic = String("devices/") + deviceId + "/messages/devicebound/#";
 
     mqttDeviceId = deviceId;
     mqttUsername = String(IOTHUB_HOST) + "/" + deviceId + "/?api-version=" + IOTHUB_API_VERSION;

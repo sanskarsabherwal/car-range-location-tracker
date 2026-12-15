@@ -34,3 +34,10 @@
 #define ERR_UPLOAD_MAX 16
 // ms before the same error code is uploaded again, to save data (E13). Our choice.
 #define ERR_UPLOAD_GAP_MS 60000UL
+
+// Accepted ranges for cfg values (E5). Our choice: wide enough for any car, narrow enough to
+// reject a broken message. MPG, and tank size in gallons.
+#define CFG_MPG_MIN 5.0f
+#define CFG_MPG_MAX 150.0f
+#define CFG_TANK_MIN_GAL 2.0f
+#define CFG_TANK_MAX_GAL 60.0f

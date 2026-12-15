@@ -22,10 +22,10 @@
 #define GPS_PERIOD_MS 10000
 // Milliseconds between clock sync attempts while the clock is not set yet (our choice)
 #define CLOCK_RETRY_MS 30000
-// Fuel tank of the 2008 Fit, gallons. Source: cloud/sql/seed_vehicles.sql
+// Used until the first cfg message arrives (E5). Fuel tank of the 2008 Fit, gallons. Source:
+// cloud/sql/seed_vehicles.sql
 #define TANK_GAL 10.8f
-// Predicted MPG: EPA 27/34 blend that range_model.py gives before any trips.
-// TODO(sanskar): use mpg and tank from the latest cfg message (E5).
+// Predicted MPG: EPA 27/34 blend that range_model.py gives before any trips
 #define PREDICTED_MPG 29.8f
 // Bytes. Twice the Arduino loop's 8192, which TLS ran in before; to be tuned.
 #define COMMS_STACK_BYTES 16384
@@ -102,6 +102,9 @@ static void fillDebugStatus(DebugStatus& status) {
     xSemaphoreGive(fixLock);
 }
 
+// Defined further down, with the other cfg code
+static void onCloudMessage(const char* payload, unsigned int length);
+
 // The only code that uses the modem. Sends saved messages oldest first, and moves on to the
 // next one only after the current one was sent.
 void commsTask(void* unused) {
@@ -110,6 +113,7 @@ void commsTask(void* unused) {
     gpsOn();
     modemConnectNetwork();
     modemSyncClock();
+    modemSetCloudHandler(onCloudMessage);
     modemConnectMQTT(deviceId.c_str());
 
     // Watched only from here: the start-up above can take minutes (joining the network)
@@ -195,10 +199,51 @@ void commsTask(void* unused) {
     }
 }
 
+// Predicted MPG and tank size from the latest cfg (E5). The comms task writes them when a cfg
+// arrives and loop() reads them, so both go through cfgMux.
+static CfgData vehicle = {PREDICTED_MPG, TANK_GAL};
+static portMUX_TYPE cfgMux = portMUX_INITIALIZER_UNLOCKED;
+
 // Miles left for a fuel level: gallons left x predicted MPG (E5)
 // fuelPct: fuel tank level, %
 static float rangeMiles(float fuelPct) {
-    return fuelPct / 100.0f * TANK_GAL * PREDICTED_MPG;
+    taskENTER_CRITICAL(&cfgMux);
+    CfgData now = vehicle;
+    taskEXIT_CRITICAL(&cfgMux);
+    return fuelPct / 100.0f * now.tank * now.mpg;
+}
+
+// Makes range use `cfg` and prints it
+static void useCfg(const CfgData& cfg, const char* from) {
+    taskENTER_CRITICAL(&cfgMux);
+    vehicle = cfg;
+    taskEXIT_CRITICAL(&cfgMux);
+    Serial.printf("Range now uses %.1f MPG, %.1f gal tank (%s)\n", cfg.mpg, cfg.tank, from);
+}
+
+// Handles a message from the cloud. Runs in the comms task. Only cfg is handled so far.
+static void onCloudMessage(const char* payload, unsigned int length) {
+    Serial.print("From cloud: ");
+    Serial.write((const uint8_t*)payload, length);
+    Serial.println();
+
+    CfgData cfg;
+    CfgResult result = parseCfg(payload, length, cfg);
+    if (result == CFG_NOT_CFG) {
+        return;
+    }
+    if (result == CFG_INVALID) {
+        // +1 for the terminating zero; the payload has none
+        char text[MSG_MAX_BYTES + 1];
+        snprintf(text, sizeof(text), "%.*s", (int)length, payload);
+        logError("main", "cfg not used", ERR_CFG_INVALID, "missing field or value out of range",
+                 text);
+        return;
+    }
+    useCfg(cfg, "from cloud");
+    if (!cfgSave(cfg)) {
+        logError("main", "cfg not saved", ERR_CFG_SAVE, "flash write failed", "");
+    }
 }
 
 // Reads the car once, adds the reading to this 10 s window's averages and to the trip totals
@@ -331,6 +376,11 @@ void setup() {
     watchdogRecordResetReason();
     watchdogBegin();
     storageBegin();
+    // The last cfg from before the restart, so range is right with no connection (E5)
+    CfgData saved;
+    if (cfgLoad(saved)) {
+        useCfg(saved, "saved");
+    }
     // On failure the board still runs, without car data (logged by canBegin())
     canBegin();
 

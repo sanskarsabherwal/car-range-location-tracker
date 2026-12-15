@@ -23,6 +23,7 @@ enum ErrorCode {
     ERR_MQTT_CONNECT = 25,     // Azure IoT Hub login failed
     ERR_MQTT_PUBLISH = 26,     // publish failed
     ERR_MODEM_WATCHDOG = 27,   // no publish for 5 min with signal, modem power cycled (E14)
+    ERR_MQTT_SUBSCRIBE = 28,   // could not subscribe to cloud-to-device messages
 
     // storage
     ERR_STORAGE_MOUNT = 40,    // flash queue could not start
@@ -42,7 +43,11 @@ enum ErrorCode {
     ERR_NO_MEMORY = 61,        // a lock or task could not be created
     ERR_COMMS_HUNG = 62,       // comms task stuck, board restarted
     ERR_WDT_TEST_FAILED = 63,  // "w" debug test ran and the watchdog did not fire
+
+    // cfg message from the cloud (E5)
+    ERR_CFG_INVALID = 70,      // cfg missing a field or a value out of range, not used
+    ERR_CFG_SAVE = 71,         // cfg used but not saved to flash
 };
 
 // One more than the largest code, for tables indexed by code
-#define ERR_CODE_LIMIT 64
+#define ERR_CODE_LIMIT 72

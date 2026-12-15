@@ -6,6 +6,8 @@
 
 // One message per line
 #define QUEUE_PATH "/queue.txt"
+// Latest cfg as "mpg tank" (E5)
+#define CFG_PATH "/cfg.txt"
 // Bytes. 12 h of 200-byte messages every 10 s is 864,000 (E10). The partition has 1,441,792
 // (default.csv), so this leaves room for the error log.
 #define QUEUE_MAX_BYTES 1200000
@@ -125,4 +127,33 @@ size_t queueCount() {
     size_t count = waiting;
     xSemaphoreGive(queueLock);
     return count;
+}
+
+bool cfgSave(const CfgData& cfg) {
+    if (!queueReady) {
+        return false;
+    }
+    // Same lock as the queue: only one task writes to flash at a time
+    xSemaphoreTake(queueLock, portMAX_DELAY);
+    File file = LittleFS.open(CFG_PATH, FILE_WRITE);
+    bool saved = file && file.printf("%.2f %.2f\n", cfg.mpg, cfg.tank) > 0;
+    file.close();
+    xSemaphoreGive(queueLock);
+    return saved;
+}
+
+bool cfgLoad(CfgData& cfg) {
+    if (!queueReady) {
+        return false;
+    }
+    xSemaphoreTake(queueLock, portMAX_DELAY);
+    bool loaded = false;
+    if (LittleFS.exists(CFG_PATH)) {
+        File file = LittleFS.open(CFG_PATH, FILE_READ);
+        String line = file.readStringUntil('\n');
+        file.close();
+        loaded = sscanf(line.c_str(), "%f %f", &cfg.mpg, &cfg.tank) == 2;
+    }
+    xSemaphoreGive(queueLock);
+    return loaded;
 }

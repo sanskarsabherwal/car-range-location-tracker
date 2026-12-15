@@ -3,6 +3,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include "messages.h"
 
 // Mounts flash and finds messages left from before a restart. False if flash failed.
 bool storageBegin();
@@ -18,3 +19,9 @@ void queueMarkSent();
 
 // Number of messages waiting
 size_t queueCount();
+
+// Saves the latest cfg so range uses it after a restart (E5). False if not saved.
+bool cfgSave(const CfgData& cfg);
+
+// Reads the saved cfg. False if none was ever saved.
+bool cfgLoad(CfgData& cfg);

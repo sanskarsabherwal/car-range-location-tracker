@@ -35,3 +35,19 @@ bool buildTel(const char* deviceId, const TelData& data, String& out);
 // Builds an err message into out (ts: UTC Unix s). False if over MSG_MAX_BYTES.
 bool buildErr(const char* deviceId, uint32_t seq, uint32_t ts, const char* module, int code,
               String& out);
+
+// Settings from the cloud (MS2 §9.5 "cfg"), sent after each trip and after vehicle setup (E5)
+struct CfgData {
+    float mpg;   // predicted miles per gallon
+    float tank;  // fuel tank size, gallons
+};
+
+// What parseCfg() found in a cloud message
+enum CfgResult {
+    CFG_OK,       // a cfg with valid mpg and tank
+    CFG_NOT_CFG,  // some other message type (for example cmd)
+    CFG_INVALID,  // a cfg with a missing field or a value out of range
+};
+
+// Reads mpg and tank from a cloud message (payload is not zero-terminated).
+CfgResult parseCfg(const char* payload, unsigned int length, CfgData& out);

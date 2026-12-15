@@ -2,6 +2,10 @@
 
 #include "messages.h"
 
+#include <stdlib.h>
+#include <string.h>
+#include "config.h"
+
 bool buildTel(const char* deviceId, const TelData& data, String& out) {
     out = "";
     // Field names, units and decimals as in MS2 §9.5. 5 decimal places of a degree is about
@@ -50,4 +54,65 @@ bool buildErr(const char* deviceId, uint32_t seq, uint32_t ts, const char* modul
     }
     out = buffer;
     return true;
+}
+
+// Returns where the value of "key" starts in a JSON text, or nullptr if the key is not there.
+// Skips the spaces Python's json.dumps puts after ':' so cloud messages from either format work.
+static const char* findValue(const char* json, const char* key) {
+    char quoted[16];
+    snprintf(quoted, sizeof(quoted), "\"%s\"", key);
+    const char* at = strstr(json, quoted);
+    if (at == nullptr) {
+        return nullptr;
+    }
+    at += strlen(quoted);
+    while (*at == ' ') {
+        at++;
+    }
+    if (*at != ':') {
+        return nullptr;
+    }
+    at++;
+    while (*at == ' ') {
+        at++;
+    }
+    return at;
+}
+
+// Reads the number value of "key" into `out`. Returns false if missing or not a number.
+static bool readNumber(const char* json, const char* key, float& out) {
+    const char* at = findValue(json, key);
+    if (at == nullptr) {
+        return false;
+    }
+    char* end = nullptr;
+    out = strtof(at, &end);
+    return end != at;
+}
+
+CfgResult parseCfg(const char* payload, unsigned int length, CfgData& out) {
+    // +1 for the terminating zero; MS2 messages are at most MSG_MAX_BYTES (E13)
+    char json[MSG_MAX_BYTES + 1];
+    if (length > MSG_MAX_BYTES) {
+        return CFG_INVALID;
+    }
+    memcpy(json, payload, length);
+    json[length] = '\0';
+
+    const char* type = findValue(json, "t");
+    if (type == nullptr || strncmp(type, "\"cfg\"", 5) != 0) {
+        return CFG_NOT_CFG;
+    }
+    float version = 0;
+    CfgData cfg;
+    if (!readNumber(json, "v", version) || (int)version != MSG_VERSION ||
+        !readNumber(json, "mpg", cfg.mpg) || !readNumber(json, "tank", cfg.tank)) {
+        return CFG_INVALID;
+    }
+    if (cfg.mpg < CFG_MPG_MIN || cfg.mpg > CFG_MPG_MAX || cfg.tank < CFG_TANK_MIN_GAL ||
+        cfg.tank > CFG_TANK_MAX_GAL) {
+        return CFG_INVALID;
+    }
+    out = cfg;
+    return CFG_OK;
 }
