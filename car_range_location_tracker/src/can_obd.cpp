@@ -1,4 +1,4 @@
-// can_obd.cpp: reads OBD-II PIDs (speed, RPM, fuel, MAF) over CAN through the TWAI controller.
+// can_obd.cpp: reads OBD-II PIDs (speed, RPM, fuel, air flow) over CAN through the TWAI controller.
 
 #include "can_obd.h"
 
@@ -25,8 +25,10 @@
 
 // SAE J1979 service 01 PIDs
 #define PID_SUPPORTED_21_40 0x20
+#define PID_MAP 0x0B
 #define PID_RPM 0x0C
 #define PID_SPEED 0x0D
+#define PID_INTAKE_TEMP 0x0F
 #define PID_MAF 0x10
 #define PID_FUEL 0x2F
 
@@ -38,6 +40,29 @@
 #define CAN_TX_QUEUE_LEN 5
 #define CAN_RX_QUEUE_LEN 10
 #define KMH_TO_MPH 0.621371f
+// MAF requests in a row with no answer before the car counts as having no MAF sensor, so
+// later reads skip the 50 ms wait (our choice: a few, in case one reply is lost)
+#define MAF_MISS_LIMIT 3
+
+// Air flow estimate for cars with a manifold pressure (MAP) sensor instead of a MAF sensor,
+// like the 2008 Fit (it does not answer PID 0x10, tested Dec 15). Speed-density method:
+// air mass per intake stroke = air density (from pressure and temperature, ideal gas law) x
+// displacement x volumetric efficiency, and a 4-stroke engine takes one intake per 2
+// revolutions, so RPM / 120 cycles per second:
+//   g/s = 1000 x MAP(kPa) x displacement(L) x VE x RPM / (120 x R_air x T(K))
+// Engine displacement, L: the Fit's L15A is 1497 cc (Honda 2008 Fit specifications).
+#define ENGINE_DISPLACEMENT_L 1.497f
+// Volumetric efficiency, 0-1: our assumption for a small 16-valve engine. The biggest
+// uncertainty here: fuel used, and so trip MPG, scale directly with it.
+#define VOLUMETRIC_EFFICIENCY 0.85f
+// Specific gas constant of dry air, J/(kg K)
+#define R_AIR 287.05f
+#define KELVIN_OFFSET 273.15f
+// Intake revolutions per second per RPM for a 4-stroke engine (60 s / 2 revolutions)
+#define RPM_TO_INTAKE_CYCLES_PER_S (1.0f / 120.0f)
+// SAE J1979 PID 0x0F: intake air temperature = A - 40, deg C
+#define INTAKE_TEMP_OFFSET_C 40
+
 // Bus-offs in a row, with no good reply between, before CAN pauses (our choice)
 #define CAN_BUS_OFF_LIMIT 3
 // Milliseconds CAN stays silent after that, so a wiring fault or wrong bitrate does not keep
@@ -51,6 +76,10 @@ static bool everAnswered = false;
 // Whether PID 0x20 has been read yet, and what it said about fuel level
 static bool fuelChecked = false;
 static bool fuelSupported = false;
+// MAF answers missed in a row, and whether the car has been found to have no MAF sensor
+static int mafMisses = 0;
+static bool mafAbsent = false;
+static AirFlowSource airFlowSource = AIR_FLOW_UNKNOWN;
 // Bus-offs since the last good reply; while paused, millis() when the pause started
 static int busOffStreak = 0;
 static bool paused = false;
@@ -216,6 +245,45 @@ static void checkFuelSupport() {
     Serial.println(fuelSupported ? "supported" : "not supported");
 }
 
+// Air flow from manifold pressure, intake air temperature and RPM (speed-density, see
+// ENGINE_DISPLACEMENT_L). Returns false if the car did not answer both PIDs.
+static bool estimateAirFlow(uint16_t rpm, float* gps) {
+    uint8_t data[1];
+    if (requestPid(PID_MAP, data, 1) < 1) {
+        return false;
+    }
+    // SAE J1979 PID 0x0B: intake manifold absolute pressure = A, kPa
+    float mapKpa = data[0];
+    if (requestPid(PID_INTAKE_TEMP, data, 1) < 1) {
+        return false;
+    }
+    float intakeK = (float)data[0] - INTAKE_TEMP_OFFSET_C + KELVIN_OFFSET;
+    *gps = 1000.0f * mapKpa * ENGINE_DISPLACEMENT_L * VOLUMETRIC_EFFICIENCY * rpm *
+           RPM_TO_INTAKE_CYCLES_PER_S / (R_AIR * intakeK);
+    return true;
+}
+
+// Reads air flow from the MAF sensor, or estimates it if the car has none. Sets
+// airFlowSource; mafGps is 0 if neither works.
+static void readAirFlow(uint16_t rpm, float* gps) {
+    *gps = 0;
+    uint8_t data[2];
+    if (!mafAbsent) {
+        if (requestPid(PID_MAF, data, 2) >= 2) {
+            // SAE J1979: MAF = (256 A + B) / 100, g/s
+            *gps = ((uint16_t)data[0] << 8 | data[1]) / 100.0f;
+            mafMisses = 0;
+            airFlowSource = AIR_FLOW_MAF;
+            return;
+        }
+        if (++mafMisses >= MAF_MISS_LIMIT) {
+            mafAbsent = true;
+            Serial.println("CAN: no MAF sensor (PID 0x10), estimating air flow from MAP");
+        }
+    }
+    airFlowSource = estimateAirFlow(rpm, gps) ? AIR_FLOW_ESTIMATED : AIR_FLOW_NONE;
+}
+
 bool obdRead(ObdReading* out) {
     if (!driverRunning) {
         return false;
@@ -238,13 +306,9 @@ bool obdRead(ObdReading* out) {
     // SAE J1979: speed = A, km/h
     out->spdMph = data[0] * KMH_TO_MPH;
 
-    // The 2008 Fit does not answer PID 0x10 (tested Dec 15), so MAF is sent as 0, which the
-    // cloud reads as "no fuel data" (trips.py: no MPG for the trip) instead of a wrong value.
-    out->mafGps = 0;
-    if (requestPid(PID_MAF, data, 2) >= 2) {
-        // SAE J1979: MAF = (256 A + B) / 100, g/s
-        out->mafGps = ((uint16_t)data[0] << 8 | data[1]) / 100.0f;
-    }
+    // The 2008 Fit has no MAF sensor, so this estimates it; 0 if that fails too, which the
+    // cloud reads as "no fuel data" (no MPG for the trip) instead of a wrong value
+    readAirFlow(out->rpm, &out->mafGps);
 
     if (!fuelChecked) {
         checkFuelSupport();
@@ -269,4 +333,8 @@ bool obdFuelChecked() {
 
 bool obdFuelSupported() {
     return fuelSupported;
+}
+
+AirFlowSource obdAirFlowSource() {
+    return airFlowSource;
 }

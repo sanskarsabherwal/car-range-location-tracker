@@ -68,6 +68,22 @@ static void printStatus(DebugStatusFiller fillStatus) {
     } else {
         Serial.println(obdFuelSupported() ? "supported" : "not supported");
     }
+
+    Serial.print("air flow:         ");
+    switch (obdAirFlowSource()) {
+        case AIR_FLOW_MAF:
+            Serial.println("MAF sensor (PID 0x10)");
+            break;
+        case AIR_FLOW_ESTIMATED:
+            Serial.println("estimated from MAP and intake temp (PIDs 0x0B, 0x0F)");
+            break;
+        case AIR_FLOW_NONE:
+            Serial.println("none: no MAF, MAP or intake temp answer (trips get no MPG)");
+            break;
+        default:
+            Serial.println("not read yet");
+            break;
+    }
     Serial.println("----------------");
 }
 

@@ -7,3 +7,8 @@ azure-identity==1.27.1
 # ML (shared/range_model.py)
 numpy==2.4.6
 scikit-learn==1.9.1
+# Cloud-to-device messages (shared/device_messages.py: cfg and cmd). azure-iot-hub 2.7.0 imports
+# six without declaring it, so six is listed too. Both install on Python 3.11 (uamqp has a
+# manylinux cp311 wheel); checked 2026-12-15.
+azure-iot-hub==2.7.0
+six==1.17.0

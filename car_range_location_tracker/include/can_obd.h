@@ -10,7 +10,15 @@ struct ObdReading {
     uint16_t rpm;   // engine RPM (PID 0x0C)
     bool hasFuel;   // false if the car does not support PID 0x2F (MS2 constraint 3)
     float fuelPct;  // fuel tank level, % (PID 0x2F); 0 when hasFuel is false
-    float mafGps;   // mass air flow, g/s (PID 0x10)
+    float mafGps;   // air flow into the engine, g/s: PID 0x10, or estimated (see airFlow)
+};
+
+// Where mafGps comes from
+enum AirFlowSource {
+    AIR_FLOW_UNKNOWN,    // not read yet
+    AIR_FLOW_MAF,        // the car's mass air flow sensor (PID 0x10)
+    AIR_FLOW_ESTIMATED,  // from manifold pressure, intake temperature and RPM (no MAF sensor)
+    AIR_FLOW_NONE,       // neither answered: mafGps is 0 and the cloud gives the trip no MPG
 };
 
 // Starts the CAN (TWAI) driver at the OBD-II bitrate. False if it failed (logged).
@@ -27,3 +35,6 @@ bool obdFuelChecked();
 
 // True if the car supports fuel level (PID 0x2F); valid after obdFuelChecked()
 bool obdFuelSupported();
+
+// Where the latest mafGps came from
+AirFlowSource obdAirFlowSource();

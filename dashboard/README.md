@@ -24,7 +24,20 @@ then open http://localhost:8000.
 | --- | --- | --- |
 | Demo drive | Replays `cloud/ml/data/fake_drive.csv` (95 rows, one per 10 s) as `tel` messages along the made-up route in `route.js`, then sends a `park` message. **Next trip** drives it again, 15 min later. Speed: 1×, 10×, 30× or 100×. | The pre-demo backup, and testing the page with no hardware |
 | Load messages | Paste text or open a file. Reads a JSON array, one JSON message per line, or the output of `az iot hub monitor-events`. Other lines (such as `hello 3`) are skipped. | Showing a real bench or car run after the fact |
-| Live URL | Polls a URL every 10 s (adjustable) that returns a JSON array of messages, or `{"messages": [...]}`. | Live messages with `live_feed.py`, later the dashboard API Function (plan E3) |
+| Live URL | Polls a URL every 10 s (adjustable) that returns a JSON array of messages, or `{"messages": [...]}`. | Live messages with `live_feed.py` |
+
+## Signed in (Azure Static Web Apps)
+
+When the page is served by the Static Web App with the dashboard API (`cloud/functions/api.py`,
+setup in `cloud/functions/README.md`), `account.js` finds `/api/me` and turns on the account
+features: the signed-in name and **Sign out**, **Link your device** (by the ID on the in-car
+screen), **Arm / Disarm**, **Settings** (vehicle, tank size, low range threshold, ntfy phone
+alerts), **Alerts** and **Device health**. The map then follows the linked device from the
+database every 10 s, and the Trips list comes from the `trips` table instead of being worked
+out in the page. Served any other way (the `http.server` command above), `/api/me` is missing
+and the page works as before, demo drive included.
+
+`staticwebapp.config.json` makes every page and API route require sign-in (E9).
 
 ### Live messages from the board
 
@@ -83,10 +96,9 @@ same device, `seq` and `ts` as one already shown is skipped, the same rule as th
 ## Known limits
 
 - The route is made up, but follows real roads.
-- The Live URL source needs the server to allow this page's origin (CORS). No dashboard API
-  exists yet.
-- No login yet (E9). Do not host this page publicly with a live URL that returns real
-  positions until login is in place.
+- The Live URL source needs the server to allow this page's origin (CORS).
+- Login only works when hosted on the Static Web App. Do not host the page anywhere else with a
+  live URL that returns real positions.
 - OpenStreetMap's tile servers are free for light use only, and their usage policy requires the
   attribution shown on the map. Heavy or production use needs another tile provider.
 - The demo data is a copy of `fake_drive.csv` inside `index.html`. If `fake_drive.py` changes the

@@ -5,13 +5,16 @@ Description: Azure Functions entry point (Python v2 programming model).
              ingest: reads every device message from IoT Hub's built-in endpoint and stores
              it in Azure SQL by type (MS2 §9.4 step 2, plan E1). Checking and SQL building live
              in shared/ingest.py.
-             trips: every 2 minutes, turns finished drives into trips, refits the range model
-             and flags low range (MS2 E4, E5, E8, plan E2). Logic in shared/trips.py and
-             shared/trip_job.py.
+             trips: every 2 minutes, turns finished drives into trips, refits the range model,
+             sends the device its new predicted MPG (cfg) and flags low range (MS2 E4, E5,
+             E8). Logic in shared/trips.py and shared/trip_job.py.
+             Both send the owner's phone alerts (E7, E8) through shared/alert_job.py.
+             api_*: the dashboard API (api.py), registered from there.
 Author(s):   Evan Sipple
 Created:     2026-12-03
 Revision:    0.1, 2026-12-03, ingest function
              0.2, 2026-12-14, trips function
+             0.3, 2026-12-15, phone alerts, cfg to the device, dashboard API
 """
 
 import logging
@@ -20,12 +23,28 @@ from typing import List
 
 import azure.functions as func
 
-from shared import db
+import api
+from shared import db, device_messages
+from shared.alert_job import send_pending
 from shared.ingest import InvalidMessage, device_exists_sql, parse_message, store_statements
 from shared.trip_job import process_device
 from shared.trips import devices_to_process_sql
 
 app = func.FunctionApp()
+# Dashboard API routes (api.py)
+app.register_functions(api.bp)
+
+
+def _db_functions(conn, cursor):
+    """query, execute and commit functions over one connection, for the shared/*_job.py code.
+    execute returns the number of rows changed."""
+    def query(statement):
+        return cursor.execute(statement.sql, statement.params).fetchall()
+
+    def execute(statement):
+        return cursor.execute(statement.sql, statement.params).rowcount
+
+    return query, execute, conn.commit
 
 # Consumer group the ingest function reads with. Only $Default exists on the hub for now;
 # while ingest runs, nothing else (portal, CLI monitor, dashboard) may read with it, or they
@@ -69,6 +88,8 @@ def ingest(events: List[func.EventHubEvent]) -> None:
     try:
         cursor = conn.cursor()
         known_devices = set()
+        # Devices with a new theft alert in this batch, to push right away (E7: <= 60 s)
+        theft_devices = set()
 
         for event in events:
             device_id = (event.iothub_metadata or {}).get(DEVICE_ID_PROPERTY)
@@ -92,11 +113,22 @@ def ingest(events: List[func.EventHubEvent]) -> None:
 
             for statement in store_statements(msg):
                 cursor.execute(statement.sql, statement.params)
-                if statement.purpose == "insert theft alert" and cursor.rowcount == 0:
-                    logging.info("Theft message %s seq %d not stored: device disarmed or "
-                                 "alert already stored", msg.device_id, msg.seq)
+                if statement.purpose == "insert theft alert":
+                    if cursor.rowcount == 0:
+                        logging.info("Theft message %s seq %d not stored: device disarmed or "
+                                     "alert already stored", msg.device_id, msg.seq)
+                    else:
+                        theft_devices.add(msg.device_id)
             conn.commit()
             stored += 1
+
+        # After the rows are committed. A failed push must not fail the batch (that would
+        # store it again for nothing): the trips timer retries it within 2 minutes.
+        for device_id in theft_devices:
+            try:
+                send_pending(*_db_functions(conn, cursor), now.replace(tzinfo=None), device_id)
+            except Exception:
+                logging.exception("Theft alert push failed for device %s", device_id)
     finally:
         conn.close()
 
@@ -131,12 +163,7 @@ def trips(timer: func.TimerRequest) -> None:
     conn = db.connect()
     try:
         cursor = conn.cursor()
-
-        def query(statement):
-            return cursor.execute(statement.sql, statement.params).fetchall()
-
-        def execute(statement):
-            cursor.execute(statement.sql, statement.params)
+        query, execute, commit = _db_functions(conn, cursor)
 
         devices = [row[0] for row in query(devices_to_process_sql())]
         for device_id in devices:
@@ -150,6 +177,17 @@ def trips(timer: func.TimerRequest) -> None:
                 continue
             inserted += result.inserted
             updated += result.updated
+            # After the commit, so the device never gets a prediction from a rolled-back trip.
+            # A failed send is logged; the next trip sends a newer one anyway.
+            if result.mpg_pred and result.tank_gal:
+                device_messages.send(device_id, device_messages.build_cfg(
+                    result.mpg_pred, result.tank_gal, now))
+
+        # Low-range alerts from this run, and any push that failed earlier
+        try:
+            send_pending(query, execute, commit, now)
+        except Exception:
+            logging.exception("Sending alerts failed")
     finally:
         conn.close()
 

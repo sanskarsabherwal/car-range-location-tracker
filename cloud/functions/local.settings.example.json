@@ -7,6 +7,8 @@
     "IOTHUB_EVENTHUB_NAME": "<IoT Hub > Built-in endpoints > Event Hub-compatible name>",
     "SQL_SERVER": "car-range-location-tracking.database.windows.net",
     "SQL_DATABASE": "car-range-tracking-sql",
-    "SQL_ODBC_DRIVER": "ODBC Driver 17 for SQL Server"
+    "SQL_ODBC_DRIVER": "ODBC Driver 17 for SQL Server",
+    "IOTHUB_SERVICE": "<IoT Hub > Security settings > Shared access policies > service > Primary connection string>",
+    "NTFY_SERVER": "https://ntfy.sh"
   }
 }

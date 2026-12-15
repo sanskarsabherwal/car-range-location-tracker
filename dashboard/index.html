@@ -18,6 +18,7 @@ Author(s):   Elliott Suh
 Created:     2026-12-03
 Revision:    0.1, 2026-12-03, first version
              0.2, 2026-12-14, trip history; the demo drive can play several trips
+             0.3, 2026-12-15, account features (account.js) when served with the API
 -->
 <html lang="en">
 <head>
@@ -214,6 +215,18 @@ Revision:    0.1, 2026-12-03, first version
     table.trips tbody tr.sel td { background: var(--gold-soft); }
     table.trips .now { color: var(--good); }
 
+    /* account features (account.js) */
+    .account { font-size: 13px; color: var(--muted); }
+    .account a, .note a { color: var(--gold); }
+    [hidden] { display: none !important; }
+    .arm-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .arm-state { font-size: 22px; margin-top: 4px; }
+    .arm-state.on { color: var(--bad); }
+    .form { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+    .form label { color: var(--muted); margin-top: 6px; }
+    input[type="text"] { background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 13px; flex: 1; min-width: 0; }
+    .t-theft-row td:nth-child(2) { color: var(--bad); }
+
     label.chk { font-size: 13px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
 
     /* map markers */
@@ -255,6 +268,7 @@ Revision:    0.1, 2026-12-03, first version
     <span class="spacer"></span>
     <span class="sim" id="simBadge">SIMULATED GPS</span>
     <span class="status" id="status"><span class="dot" id="statusDot"></span><span id="statusText">No data yet</span></span>
+    <span class="account" id="account" hidden><span id="accountName"></span> · <a href="/logout">Sign out</a></span>
     <details class="menu" id="sourceMenu">
         <summary>Source</summary>
         <div class="menu-body">
@@ -333,6 +347,27 @@ Revision:    0.1, 2026-12-03, first version
             <button class="act" id="fitTrack">Fit track</button>
         </section>
 
+        <!-- Account features (account.js). Shown only when the page is served by Azure Static
+             Web Apps with the dashboard API; hidden for the demo drive and live_feed.py. -->
+        <section id="linkPanel" class="cloud" hidden>
+            <h2>Link your device</h2>
+            <p class="note">Enter the device ID shown at the bottom of the in-car screen.</p>
+            <div class="row">
+                <input type="text" id="linkId" placeholder="C82E18ACA46C" maxlength="17" aria-label="Device ID" autocomplete="off">
+                <button class="act primary" id="linkBtn">Link</button>
+            </div>
+            <p class="note" id="linkNote"></p>
+        </section>
+
+        <section id="armPanel" class="cloud arm-row" hidden>
+            <div>
+                <div class="k">Theft alerts</div>
+                <div class="v arm-state" id="armState">–</div>
+            </div>
+            <button class="act" id="armBtn">Arm</button>
+        </section>
+        <p class="note" id="armNote" hidden></p>
+
         <section>
             <h2>Trips</h2>
             <div class="trips-wrap">
@@ -343,6 +378,44 @@ Revision:    0.1, 2026-12-03, first version
             </div>
             <p class="note" id="tripNote">No trips yet.</p>
         </section>
+
+        <details class="more cloud" id="alertsPanel" hidden>
+            <summary>Alerts</summary>
+            <table class="log"><thead><tr><th>Time</th><th>Alert</th><th>Phone</th></tr></thead>
+                <tbody id="alertBody"></tbody></table>
+            <p class="note" id="alertNote"></p>
+        </details>
+
+        <details class="more cloud" id="healthPanel" hidden>
+            <summary>Device health</summary>
+            <dl class="facts">
+                <dt>Last seen</dt><dd id="hSeen">–</dd>
+                <dt>Predicted MPG</dt><dd id="hMpg">–</dd>
+            </dl>
+            <table class="log"><thead><tr><th>Time</th><th>Problem</th><th>Code</th></tr></thead>
+                <tbody id="healthBody"></tbody></table>
+            <p class="note" id="healthNote"></p>
+        </details>
+
+        <details class="more cloud" id="settingsPanel" hidden>
+            <summary>Settings</summary>
+            <div class="form">
+                <label for="setVehicle">Vehicle</label>
+                <select id="setVehicle"><option value="">Choose…</option></select>
+                <label for="setTank">Tank size (gal), only if your vehicle is not listed</label>
+                <input type="number" id="setTank" min="2" max="60" step="0.1" placeholder="from the vehicle list">
+                <label for="setThr">Low range alert below (mi)</label>
+                <input type="number" id="setThr" min="5" max="500" step="1">
+                <label for="setTopic">Phone alerts: ntfy topic</label>
+                <div class="row">
+                    <input type="text" id="setTopic" maxlength="64" autocomplete="off" spellcheck="false" placeholder="off">
+                    <button class="act" id="newTopic" type="button">New</button>
+                </div>
+                <p class="note">Install the free <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a> app and subscribe to this topic. Keep it secret: anyone with the name can read your alerts.</p>
+                <button class="act primary" id="saveSettings">Save</button>
+                <p class="note" id="settingsNote"></p>
+            </div>
+        </details>
 
         <details class="more">
             <summary>Details</summary>
@@ -1235,5 +1308,7 @@ if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
 
 render();
 </script>
+<!-- Sign-in, setup, arm/disarm, alerts and device health, when served with the dashboard API -->
+<script src="account.js"></script>
 </body>
 </html>

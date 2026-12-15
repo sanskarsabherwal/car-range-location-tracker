@@ -32,9 +32,9 @@ CREATE TABLE dbo.vehicles (
     CONSTRAINT uq_vehicles UNIQUE ([year], make, model, [trim])
 );
 
-/* Dashboard accounts (E9). Passwords are never stored: the login provider handles
-   sign-in and gives us a stable auth_id. TODO(Evan): refine once the login method is
-   chosen at the meetup. */
+/* Dashboard accounts (E9). Passwords are never stored: Azure Static Web Apps handles
+   sign-in (decided 2026-12-14) and gives a stable userId per user, stored as auth_id. The
+   API adds the row on first sign-in. */
 CREATE TABLE dbo.users (
     user_id     INT IDENTITY(1, 1) NOT NULL CONSTRAINT pk_users PRIMARY KEY,
     auth_id     NVARCHAR(128)  NOT NULL CONSTRAINT uq_users_auth UNIQUE,
@@ -60,7 +60,11 @@ CREATE TABLE dbo.devices (
     last_type         VARCHAR(8)     NULL,  -- t of that message (tel, park, theft, hb, err)
     last_lat          DECIMAL(9, 6)  NULL,  -- degrees
     last_lon          DECIMAL(9, 6)  NULL,  -- degrees
-    last_fa           INT            NULL   -- GPS fix age, s (E2)
+    last_fa           INT            NULL,  -- GPS fix age, s (E2)
+    -- ntfy topic for phone alerts (E7, E8), chosen in the dashboard. A secret: anyone who
+    -- knows it can read the alerts, so it is never logged or sent back to the page.
+    -- NULL = alerts off. Added 2026-12-15 (2026-12-15_alerts.sql for older databases).
+    ntfy_topic        NVARCHAR(64)   NULL
 );
 
 /* Driving updates, one every 10 s while RPM > 0 (E1). Raw buffer for trip processing (E4);

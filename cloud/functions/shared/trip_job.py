@@ -8,6 +8,7 @@ Description: One pass of trip processing for one device (MS2 E4, E5, E8): stores
 Author(s):   Evan Sipple
 Created:     2026-12-14
 Revision:    0.1, 2026-12-14, first version
+             0.2, 2026-12-15, returns the prediction and tank size for the cfg message
 """
 
 import logging
@@ -40,10 +41,12 @@ class DeviceSettings:
 
 @dataclass(frozen=True)
 class DeviceResult:
-    """What one pass did, for the log."""
+    """What one pass did: counts for the log, and the values for the device's cfg message."""
 
     inserted: int
     updated: int
+    mpg_pred: Optional[float] = None  # predicted MPG after this pass (None if no trip changed)
+    tank_gal: Optional[float] = None  # the device's tank size, US gal (None if unknown)
 
 
 def _float(value) -> Optional[float]:
@@ -152,4 +155,5 @@ def process_device(query: Query, execute: Execute, device_id: str, now: datetime
             logger.info("Device %s low range after trip %d: %.0f mi left", device_id, trip_id,
                         tr.range_mi(summary.end_fuel_pct, settings.tank_gal, mpg_pred))
 
-    return DeviceResult(inserted=inserted, updated=int(plan.update is not None))
+    return DeviceResult(inserted=inserted, updated=int(plan.update is not None),
+                        mpg_pred=mpg_pred, tank_gal=settings.tank_gal)
