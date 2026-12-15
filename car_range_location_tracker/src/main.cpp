@@ -22,6 +22,8 @@
 #define GPS_PERIOD_MS 10000
 // Milliseconds between clock sync attempts while the clock is not set yet (our choice)
 #define CLOCK_RETRY_MS 30000
+// Milliseconds between login attempts while offline with nothing to send (our choice)
+#define RECONNECT_PERIOD_MS 30000
 // Used until the first cfg message arrives (E5). Fuel tank of the 2008 Fit, gallons. Source:
 // cloud/sql/seed_vehicles.sql
 #define TANK_GAL 10.8f
@@ -122,6 +124,7 @@ void commsTask(void* unused) {
     String message;
     unsigned long lastGpsMs = 0;
     unsigned long lastClockTryMs = millis();
+    unsigned long lastReconnectMs = millis();
     // Last successful publish or modem restart, for the modem watchdog
     unsigned long lastModemOkMs = millis();
     while (true) {
@@ -159,6 +162,20 @@ void commsTask(void* unused) {
             } else {
                 delay(SEND_RETRY_DELAY_MS);
             }
+        } else if (millis() - lastReconnectMs >= RECONNECT_PERIOD_MS) {
+            // With nothing queued, mqttPublish() never runs, so log in here: otherwise cmd and
+            // cfg wait in IoT Hub until the next tel (bench, Dec 15: 2 messages stuck)
+            lastReconnectMs = millis();
+            watchdogPause();
+            mqttReconnect();
+            watchdogResume();
+        }
+
+        // Nothing waiting counts as healthy, so the 5 min below only counts time stuck with
+        // messages to send (bench, Dec 15: it power cycled the modem 40 s after a drop that
+        // followed 14 quiet minutes)
+        if (queueCount() == 0) {
+            lastModemOkMs = millis();
         }
 
         // Modem watchdog (E14): messages are waiting, nothing went out for MODEM_WATCHDOG_MS,

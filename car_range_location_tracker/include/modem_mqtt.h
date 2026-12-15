@@ -39,5 +39,9 @@ int modemSignalQuality();
 // Power cycles the modem and reconnects (modem watchdog, E14). Can take minutes.
 void modemRestart();
 
+// Logs in again (rejoining the network if needed) if not connected. False if still offline.
+// Can take minutes.
+bool mqttReconnect();
+
 // Publishes to topic, logging in again if needed. False if it should be retried.
 bool mqttPublish(const char* topic, const char* payload);

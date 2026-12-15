@@ -464,19 +464,24 @@ void modemRestart() {
     mqttLogin();
 }
 
+bool mqttReconnect() {
+    if (mqtt.connected()) {
+        return true;
+    }
+    Serial.print("MQTT disconnected, state: ");
+    Serial.println(mqtt.state());
+    if (!dataConnected || failedLogins >= LOGINS_BEFORE_REJOIN) {
+        Serial.println("Joining the cell network again");
+        dataConnected = false;
+        failedLogins = 0;
+        modemConnectNetwork();
+    }
+    return mqttLogin();
+}
+
 bool mqttPublish(const char* topic, const char* payload) {
-    if (!mqtt.connected()) {
-        Serial.print("MQTT disconnected, state: ");
-        Serial.println(mqtt.state());
-        if (!dataConnected || failedLogins >= LOGINS_BEFORE_REJOIN) {
-            Serial.println("Joining the cell network again");
-            dataConnected = false;
-            failedLogins = 0;
-            modemConnectNetwork();
-        }
-        if (!mqttLogin()) {
-            return false;
-        }
+    if (!mqttReconnect()) {
+        return false;
     }
 
     if (mqtt.publish(topic, payload)) {
