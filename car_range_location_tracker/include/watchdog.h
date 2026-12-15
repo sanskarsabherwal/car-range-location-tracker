@@ -2,26 +2,20 @@
 
 #pragma once
 
-// Sets the task watchdog to WATCHDOG_TIMEOUT_S, with a restart when it runs out (E14).
-// Call once in setup(), before any task is added.
-// Returns false (and logs why) if the watchdog could not be set.
+// Starts the task watchdog (E14). Call first in setup(). False if it failed (logged).
 bool watchdogBegin();
 
-// Makes the watchdog watch the task that calls this. That task must then call watchdogFeed()
-// at least every WATCHDOG_TIMEOUT_S, or the board restarts.
-// Returns false (and logs why) on failure.
+// Watches the calling task, which must then feed it. False if it failed (logged).
 bool watchdogWatchThisTask();
 
-// Tells the watchdog the calling task is still running. Call once per pass of its loop.
+// Feeds the watchdog. Call once per loop pass.
 void watchdogFeed();
 
-// Stops watching the calling task, for calls that are allowed to take longer than
-// WATCHDOG_TIMEOUT_S (joining the network can take minutes). Call watchdogResume() after.
+// Stops watching the calling task during long modem calls. Call watchdogResume() after.
 void watchdogPause();
 
-// Watches the calling task again after watchdogPause().
+// Watches the calling task again
 void watchdogResume();
 
-// Prints why the board last restarted, and saves it to the error log if it was a fault
-// (crash, watchdog, brownout) (E14, E15). Call once in setup(), after errorLogBegin().
+// Logs the last restart if it was a fault (E14). Call after errorLogBegin().
 void watchdogRecordResetReason();

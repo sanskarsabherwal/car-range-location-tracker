@@ -191,12 +191,14 @@ static const char* findReason(const String& log) {
     return "unknown";
 }
 
-// Saves a failure with the recent modem traffic. code: MQTT state, or 0 if not MQTT.
-static void logFailure(const char* what, int code) {
+// Saves a failure with the recent modem traffic. code: from status.h; extra: added to the
+// start of the detail saved to flash (empty if none)
+static void logFailure(const char* what, ErrorCode code, const String& extra = "") {
     // Copy first: asking for the signal adds more traffic
     String log = traffic.text();
     const char* reason = findReason(log);
-    String detail = "signal " + String(modem.getSignalQuality()) + ", modem traffic:\n" + log;
+    String detail = extra + "signal " + String(modem.getSignalQuality()) + ", modem traffic:\n" +
+                    log;
     logError("modem_mqtt", what, code, reason, detail);
     traffic.clear();
 }
@@ -251,7 +253,8 @@ void modemPowerOn() {
 static void modemPowerCycle() {
     Serial.println("Restarting modem...");
     if (!modem.poweroff()) {
-        logError("modem_mqtt", "modem did not confirm power off", 0, "unknown", "");
+        logError("modem_mqtt", "modem did not confirm power off", ERR_MODEM_POWER_OFF, "unknown",
+                 "");
     }
     delay(MODEM_OFF_WAIT_MS);
     modemPowerOn();
@@ -274,7 +277,7 @@ static bool tryRegister() {
         Serial.println(modem.getSignalQuality());
         Serial.print("Registration (same as AT+CEREG, 2 = searching, 3 = denied): ");
         Serial.println((int)modem.getRegistrationStatus());
-        logFailure("network registration failed", 0);
+        logFailure("network registration failed", ERR_NET_REGISTER);
         return false;
     }
     // Same as AT+COPS?, so we can see which carrier we actually joined
@@ -307,7 +310,7 @@ void modemConnectNetwork() {
         delay(DATA_RETRY_DELAY_MS);
     }
     Serial.println("No data connection");
-    logFailure("data connection failed", 0);
+    logFailure("data connection failed", ERR_DATA_CONNECT);
 }
 
 // Reads the reply until its Date line. Returns that line in lower case, or "" if none came.
@@ -362,7 +365,7 @@ bool modemSyncClock() {
     }
 
     if (!timeTcp.connect(TIME_HOST, TIME_PORT, TIME_CONNECT_TIMEOUT_S)) {
-        logFailure("time server connect failed", 0);
+        logFailure("time server connect failed", ERR_TIME_CONNECT);
         return false;
     }
     timeTcp.print("HEAD " TIME_PATH " HTTP/1.1\r\nHost: " TIME_HOST "\r\n\r\n");
@@ -371,7 +374,7 @@ bool modemSyncClock() {
 
     time_t utc = parseDateLine(line);
     if (utc < (time_t)MIN_VALID_UTC) {
-        logFailure("no time in the reply", 0);
+        logFailure("no time in the reply", ERR_TIME_REPLY);
         return false;
     }
 
@@ -396,7 +399,8 @@ static bool mqttLogin() {
     }
     failedLogins++;
     // state() codes are listed in PubSubClient.h
-    logFailure("MQTT connect failed", mqtt.state());
+    logFailure("MQTT connect failed", ERR_MQTT_CONNECT,
+               "MQTT state " + String(mqtt.state()) + ", ");
     return false;
 }
 
@@ -456,6 +460,6 @@ bool mqttPublish(const char* topic, const char* payload) {
         traffic.clear();
         return true;
     }
-    logFailure("publish failed", mqtt.state());
+    logFailure("publish failed", ERR_MQTT_PUBLISH, "MQTT state " + String(mqtt.state()) + ", ");
     return false;
 }

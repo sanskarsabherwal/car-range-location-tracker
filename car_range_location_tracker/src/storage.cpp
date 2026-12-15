@@ -26,7 +26,7 @@ bool storageBegin() {
     // true = format the partition if it has no file system yet (first boot)
     queueReady = (queueLock != nullptr) && LittleFS.begin(true);
     if (!queueReady) {
-        logError("storage", "flash queue failed to start", 0, "unknown", "");
+        logError("storage", "flash queue failed to start", ERR_STORAGE_MOUNT, "unknown", "");
         return false;
     }
     if (!LittleFS.exists(QUEUE_PATH)) {
@@ -79,7 +79,8 @@ bool queueAdd(const String& message) {
     } else if (!saveFailureLogged) {
         // Once per outage, so a full queue does not flood the log
         saveFailureLogged = true;
-        logError("storage", "message not saved", 0, "flash queue full or write failed", "");
+        logError("storage", "message not saved", ERR_QUEUE_SAVE, "flash queue full or write failed",
+                 "");
     }
     return saved;
 }

@@ -4,14 +4,11 @@
 
 #include <Arduino.h>
 
-// Powers the GPS antenna and turns GPS on. Returns false if the modem refused.
-// Call only from commsTask, after modemPowerOn().
+// Turns on GPS and its antenna. commsTask only, after modemPowerOn(). False if refused.
 bool gpsOn();
 
-// Reads the position in degrees. Returns false if there is no fix yet.
-// Call only from commsTask.
+// Reads the position, degrees. commsTask only. False if no fix yet.
 bool gpsRead(float* lat, float* lon);
 
-// Returns the modem's full GPS reply (AT+CGNSINF), or "" if it did not answer.
-// Call only from commsTask.
+// Returns the raw AT+CGNSINF reply, or "" if none. commsTask only.
 String gpsRaw();

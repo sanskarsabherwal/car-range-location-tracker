@@ -320,8 +320,6 @@ through the reviewed pull requests our plan calls for.
 7. Finish the cloud: message ingest, trips, alerts, login and the final dashboard.
 8. Run the formal bench and vehicle tests.
 
-The detailed plan is in [docs/project-plan.md](docs/project-plan.md).
-
 ## 10. Building and running
 
 | Folder | Contents |

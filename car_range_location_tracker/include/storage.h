@@ -4,17 +4,17 @@
 
 #include <Arduino.h>
 
-// Mounts flash and finds messages left from before a restart. Returns false if flash failed.
+// Mounts flash and finds messages left from before a restart. False if flash failed.
 bool storageBegin();
 
-// Saves one message (no newlines in it) at the end of the queue. Returns false if not saved.
+// Adds a message (no newlines) to the end of the queue. False if not saved.
 bool queueAdd(const String& message);
 
-// Copies the oldest unsent message into `message`. Returns false if there is none.
+// Copies the oldest unsent message. False if none.
 bool queuePeek(String& message);
 
-// Removes the message that queuePeek() returned. Call only after it was sent.
+// Removes the message queuePeek() returned, once it was sent
 void queueMarkSent();
 
-// Returns how many messages are waiting.
+// Number of messages waiting
 size_t queueCount();

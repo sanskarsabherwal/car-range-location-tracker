@@ -12,11 +12,11 @@ bool gpsOn() {
     // Antenna power first, then GPS. Same order as LilyGO's Arduino_GPSTest example.
     modem.sendAT("+CGPIO=0,48,1,1");
     if (modem.waitResponse(GPS_POWER_TIMEOUT_MS) != 1) {
-        logError("gps", "antenna power failed", 0, "unknown", "");
+        logError("gps", "antenna power failed", ERR_GPS_ANTENNA, "unknown", "");
         return false;
     }
     if (!modem.enableGPS()) {
-        logError("gps", "GPS did not turn on", 0, "unknown", "");
+        logError("gps", "GPS did not turn on", ERR_GPS_ENABLE, "unknown", "");
         return false;
     }
     Serial.println("GPS on");

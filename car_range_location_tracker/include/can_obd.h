@@ -13,19 +13,17 @@ struct ObdReading {
     float mafGps;   // mass air flow, g/s (PID 0x10)
 };
 
-// Starts the TWAI controller at the OBD-II bitrate on CAN_TX_PIN / CAN_RX_PIN.
-// Returns false (and logs why) if the driver could not start.
+// Starts the CAN (TWAI) driver at the OBD-II bitrate. False if it failed (logged).
 bool canBegin();
 
-// Asks the car for speed, RPM, MAF and (if supported) fuel level, one request each.
-// Returns true only if speed, RPM and MAF all answered. Blocks up to about 4 x 50 ms.
+// Reads speed, RPM, MAF and fuel (if supported). False unless the first three answered; ~200 ms.
 bool obdRead(ObdReading* out);
 
-// True once the car has answered at least one request since startup
+// True once the car has answered since startup
 bool obdEverAnswered();
 
-// True once the car has said whether it supports fuel level (PID 0x20 read)
+// True once the supported-PID list (0x20) has been read
 bool obdFuelChecked();
 
-// True if the car supports fuel level (PID 0x2F). Only meaningful once obdFuelChecked().
+// True if the car supports fuel level (PID 0x2F); valid after obdFuelChecked()
 bool obdFuelSupported();

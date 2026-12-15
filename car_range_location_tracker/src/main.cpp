@@ -43,6 +43,8 @@ unsigned long lastSendMs = 0;
 // Next tel sequence number (E10). Starts at 0 after each restart; the cloud tells repeats
 // apart by sequence number and timestamp together.
 uint32_t telSeq = 0;
+// Next err sequence number. Counted apart from telSeq so tel numbers keep having no gaps.
+uint32_t errSeq = 0;
 unsigned long lastObdMs = 0;
 
 // OBD-II readings since the last tel message. Only loop() uses them.
@@ -158,8 +160,8 @@ void commsTask(void* unused) {
             int signal = modemSignalQuality();
             // 99 = no signal or unknown, 0 = weakest (AT+CSQ)
             if (signal > 0 && signal != 99) {
-                logError("main", "modem watchdog: power cycling modem", signal,
-                         "no publish for 5 min with signal", "");
+                logError("main", "modem watchdog: power cycling modem", ERR_MODEM_WATCHDOG,
+                         "no publish for 5 min with signal", "signal " + String(signal));
                 watchdogPause();
                 modemRestart();
                 watchdogResume();
@@ -283,7 +285,8 @@ static void saveNextTel() {
 
     String message;
     if (!buildTel(deviceId.c_str(), data, message)) {
-        logError("main", "tel message too long", (int)data.seq, "over MSG_MAX_BYTES", "");
+        logError("main", "tel message too long", ERR_TEL_TOO_LONG, "over MSG_MAX_BYTES",
+                 "seq " + String(data.seq));
         return;
     }
     if (queueAdd(message) && queueCount() > 1) {
@@ -291,6 +294,20 @@ static void saveNextTel() {
         Serial.print(message);
         Serial.print(", waiting to send: ");
         Serial.println(queueCount());
+    }
+}
+
+// Moves faults waiting in the error log into the flash queue as err messages (E15). Call only
+// once the clock is set: the fault time is now minus its age.
+static void saveErrors() {
+    ErrorUpload fault;
+    while (errorLogNextUpload(fault)) {
+        String message;
+        uint32_t ts = (uint32_t)time(nullptr) - fault.ageS;
+        // Cannot fail: every field has a fixed maximum length, well under MSG_MAX_BYTES
+        if (buildErr(deviceId.c_str(), errSeq++, ts, fault.module, (int)fault.code, message)) {
+            queueAdd(message);
+        }
     }
 }
 
@@ -320,7 +337,7 @@ void setup() {
     // Must exist before the comms task starts, because both tasks use it
     fixLock = xSemaphoreCreateMutex();
     if (fixLock == nullptr) {
-        logError("main", "GPS lock not created", 0, "not enough memory", "");
+        logError("main", "GPS lock not created", ERR_NO_MEMORY, "not enough memory", "");
         return;
     }
 
@@ -329,7 +346,8 @@ void setup() {
     BaseType_t started = xTaskCreatePinnedToCore(commsTask, "comms", COMMS_STACK_BYTES, nullptr,
                                                  COMMS_PRIORITY, nullptr, COMMS_CORE);
     if (started != pdPASS) {
-        logError("main", "comms task did not start", (int)started, "not enough memory", "");
+        logError("main", "comms task did not start", ERR_NO_MEMORY, "not enough memory",
+                 "xTaskCreate returned " + String((int)started));
     }
     // setup() and loop() run in the Arduino loop task. Watched from here, not earlier, because
     // mounting flash the first time can take longer than WATCHDOG_TIMEOUT_S.
@@ -354,7 +372,8 @@ void loop() {
     // make the difference wrap to a huge number and restart the board for nothing
     unsigned long aliveMs = commsAliveMs;
     if (millis() - aliveMs >= COMMS_HANG_RESTART_MS) {
-        logError("main", "comms task stuck, restarting", 0, "modem call never returned", "");
+        logError("main", "comms task stuck, restarting", ERR_COMMS_HUNG,
+                 "modem call never returned", "");
         Serial.flush();
         esp_restart();
     }
@@ -372,6 +391,7 @@ void loop() {
         // The cloud drops messages without a real timestamp, so saving starts once the clock
         // is set from the network; after that it keeps working through connection drops.
         if (clockIsSet()) {
+            saveErrors();
             saveNextTel();
         } else if (!waitingForClockShown) {
             Serial.println("Waiting for the clock to be set before saving messages");

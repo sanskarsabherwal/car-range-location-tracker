@@ -11,10 +11,12 @@
 #define MODEM_DTR_PIN 25     // modem DTR, LOW keeps the modem awake
 
 // Car wiring (not ESP32 pins, the firmware does not use these).
-// From SparkFun CAB-10087 product page table and pinout diagram:
-//   DE9 pin 3 = CAN H (OBD-II pin 6), goes to CAN Pal CANH
-//   DE9 pin 5 = CAN L (OBD-II pin 14), goes to CAN Pal CANL
-//   DE9 pin 1 = signal ground (OBD-II pin 5), goes to CAN Pal GND
+// SparkFun CAB-10087's table lists DE9 3 = CAN H, 5 = CAN L, 1 = signal ground, but on our
+// DE9 breakout (BOB-29195) labels 1 and 5 are the other way round (found in the car, Dec 15:
+// the bus only worked with these two wires swapped). Wired by breakout label:
+//   label 3 = CAN H (OBD-II pin 6), goes to CAN Pal H
+//   label 1 = CAN L (OBD-II pin 14), goes to CAN Pal L
+//   label 5 = signal ground (OBD-II pin 5), goes to CAN Pal GND
 
 // CAN pins
 #define CAN_RX_PIN 32
@@ -34,5 +36,4 @@
 // Power (PJRC guide, pjrc.com/store/display_ili9341_touch.html): VCC is rated 3.6-5.5 V and
 // LED needs a 100 ohm resistor. On the bench both run from the 3.3 V rail (below rating).
 // TODO(sanskar): in the car, power VCC and LED (through 100 ohm) from the BabyBuck's 5 V.
-// TODO(sanskar): touch (T_CLK/T_DIN/T_DO share SCK/MOSI/MISO; T_CS needs a free GPIO).
-
+// TODO(sanskar): touch (T_CLK/T_DIN/T_DO share\]

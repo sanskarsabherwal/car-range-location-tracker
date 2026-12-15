@@ -18,7 +18,7 @@ bool watchdogBegin() {
     // setting (esp_task_wdt.h, esp_task_wdt_init()).
     esp_err_t err = esp_task_wdt_init(WATCHDOG_TIMEOUT_S, WATCHDOG_RESTART_ON_TIMEOUT);
     if (err != ESP_OK) {
-        logError("watchdog", "init failed", (int)err, esp_err_to_name(err), "");
+        logError("watchdog", "init failed", ERR_WDT_INIT, esp_err_to_name(err), "");
         return false;
     }
     return true;
@@ -28,7 +28,7 @@ bool watchdogWatchThisTask() {
     // NULL means the calling task (esp_task_wdt.h)
     esp_err_t err = esp_task_wdt_add(NULL);
     if (err != ESP_OK) {
-        logError("watchdog", "add task failed", (int)err, esp_err_to_name(err), "");
+        logError("watchdog", "add task failed", ERR_WDT_ADD, esp_err_to_name(err), "");
         return false;
     }
     return true;
@@ -76,10 +76,25 @@ void watchdogRecordResetReason() {
     Serial.println(resetReasonName(reason));
 
     // Normal starts are not faults, so they stay out of the error log (it is uploaded as err)
-    bool fault = reason == ESP_RST_PANIC || reason == ESP_RST_INT_WDT ||
-                 reason == ESP_RST_TASK_WDT || reason == ESP_RST_WDT ||
-                 reason == ESP_RST_BROWNOUT;
-    if (fault) {
-        logError("watchdog", "restarted", (int)reason, resetReasonName(reason), "");
+    ErrorCode code;
+    switch (reason) {
+        case ESP_RST_PANIC:
+            code = ERR_RESET_CRASH;
+            break;
+        case ESP_RST_TASK_WDT:
+            code = ERR_RESET_TASK_WDT;
+            break;
+        case ESP_RST_INT_WDT:
+            code = ERR_RESET_INT_WDT;
+            break;
+        case ESP_RST_WDT:
+            code = ERR_RESET_OTHER_WDT;
+            break;
+        case ESP_RST_BROWNOUT:
+            code = ERR_RESET_BROWNOUT;
+            break;
+        default:
+            return;
     }
+    logError("watchdog", "restarted", code, resetReasonName(reason), "");
 }

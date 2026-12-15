@@ -34,3 +34,20 @@ bool buildTel(const char* deviceId, const TelData& data, String& out) {
     out = buffer;
     return true;
 }
+
+bool buildErr(const char* deviceId, uint32_t seq, uint32_t ts, const char* module, int code,
+              String& out) {
+    out = "";
+    // +1 for the terminating zero
+    char buffer[MSG_MAX_BYTES + 1];
+    int length = snprintf(buffer, sizeof(buffer),
+                          "{\"v\":%d,\"id\":\"%s\",\"t\":\"err\",\"seq\":%lu,\"ts\":%lu,"
+                          "\"mod\":\"%s\",\"code\":%d}",
+                          MSG_VERSION, deviceId, (unsigned long)seq, (unsigned long)ts, module,
+                          code);
+    if (length < 0 || length > MSG_MAX_BYTES) {
+        return false;
+    }
+    out = buffer;
+    return true;
+}

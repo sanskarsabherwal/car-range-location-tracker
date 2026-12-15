@@ -4,14 +4,13 @@
 
 #include <Arduino.h>
 
-// Message format version. Source: MS2 §9.5 ("v": 1). The cloud drops any other version.
+// Message format version (MS2 §9.5); the cloud drops any other
 #define MSG_VERSION 1
 
 // Largest message payload, bytes (E13)
 #define MSG_MAX_BYTES 200
 
-// Earliest valid UTC time, Unix s (2026-01-01 00:00 UTC). Before the clock is set from the
-// network, time() counts from 1970, and the cloud drops messages older than this (E16).
+// Earliest valid UTC time, Unix s (2026-01-01). Earlier means the clock isn't set (E16).
 #define MIN_VALID_UTC 1767225600UL
 
 // One driving update (MS2 §9.5 "tel"), sent every 10 s while RPM > 0 (E1)
@@ -30,7 +29,9 @@ struct TelData {
     float rng;      // estimated range, miles (E5)
 };
 
-// Writes `data` as one compact JSON tel message (no newlines) into `out`.
-// deviceId: the ID the board logs in to IoT Hub with (its MAC).
-// Returns false, leaving `out` empty, if the message would be over MSG_MAX_BYTES.
+// Builds a tel message into out. False if over MSG_MAX_BYTES.
 bool buildTel(const char* deviceId, const TelData& data, String& out);
+
+// Builds an err message into out (ts: UTC Unix s). False if over MSG_MAX_BYTES.
+bool buildErr(const char* deviceId, uint32_t seq, uint32_t ts, const char* module, int code,
+              String& out);

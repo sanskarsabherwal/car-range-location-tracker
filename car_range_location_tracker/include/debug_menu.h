@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-// What the "s" command prints. main.cpp fills it, because it owns the clock and GPS state.
+// What the "s" command prints; filled by main.cpp, which owns this state
 struct DebugStatus {
     bool clockSet;           // ESP32 clock holds real UTC time (E16)
     bool gpsFix;             // GPS has given at least one position since startup
@@ -13,9 +13,8 @@ struct DebugStatus {
     uint32_t lastSentAgeS;   // seconds since the last message reached Azure, if everSent
 };
 
-// Fills a DebugStatus. Called only when "s" is typed.
+// Fills a DebugStatus when "s" is typed
 typedef void (*DebugStatusFiller)(DebugStatus& status);
 
-// Reads one typed key, if any, and runs its command. Call once per pass of loop(), from the
-// Arduino loop task (the "w" test stops that task feeding the watchdog).
+// Runs the command for a typed key, if any. Call from loop() (the "w" test needs that task).
 void debugMenuCheck(DebugStatusFiller fillStatus);

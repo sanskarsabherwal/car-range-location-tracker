@@ -77,7 +77,7 @@ static void watchdogTest() {
     Serial.println("\"Reset reason: task watchdog\" after the boot text.");
     delay(WATCHDOG_TEST_HOLD_MS);
     // Only reached if the watchdog did not fire
-    logError("debug", "watchdog test failed", 0, "no restart", "");
+    logError("debug", "watchdog test failed", ERR_WDT_TEST_FAILED, "no restart", "");
 }
 
 void debugMenuCheck(DebugStatusFiller fillStatus) {

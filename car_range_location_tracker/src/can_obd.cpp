@@ -8,16 +8,16 @@
 #include "error_log.h"
 #include "pins.h"
 
-// OBD-II over CAN (ISO 15765-4), 11-bit IDs. The 2008 Fit is a CAN car (US cars are, from
-// model year 2008), and ISO 15765-4 allows 500 or 250 kbit/s. 500 is assumed here.
-// TODO(Evan): confirm 500 kbit/s on the car; if nothing ever answers, try 250.
-// Never guess bitrates by sending on a live car: a wrong bitrate makes error frames on its bus.
+// OBD-II over CAN (ISO 15765-4) with 29-bit IDs at 500 kbit/s. Tested on the 2008 Fit
+// (Dec 15): 250 kbit/s went bus off, and 11-bit requests (0x7DF, 0x7E0) got no answer. Matches
+// FitFreak forum post #12 ("ISO 15765-4 (CAN 29/500)").
 #define OBD_TIMING TWAI_TIMING_CONFIG_500KBITS()
 
-// Functional (broadcast) request ID, and the range engine computers answer from (ISO 15765-4)
-#define OBD_REQUEST_ID 0x7DF
-#define OBD_REPLY_ID_FIRST 0x7E8
-#define OBD_REPLY_ID_LAST 0x7EF
+// 29-bit functional (broadcast) request ID, tester address 0xF1 (ISO 15765-4)
+#define OBD_REQUEST_ID 0x18DB33F1
+// Replies come from 0x18DAF1xx, xx = the answering computer (0x0E on the Fit, seen Dec 15)
+#define OBD_REPLY_ID_BASE 0x18DAF100
+#define OBD_REPLY_ID_MASK 0xFFFFFF00
 
 // SAE J1979 service 01 ("show current data"); a reply's service byte is this + 0x40
 #define OBD_SERVICE_CURRENT 0x01
@@ -34,7 +34,7 @@
 #define OBD_REPLY_TIMEOUT_MS 50
 // Unused bytes of a request are padded with this (ISO 15765-4 recommends 0x55 or 0xAA)
 #define OBD_PAD_BYTE 0x55
-// TWAI driver queues, frames (our choice; the OBD port carries little else)
+// TWAI driver queues, frames (our choice)
 #define CAN_TX_QUEUE_LEN 5
 #define CAN_RX_QUEUE_LEN 10
 #define KMH_TO_MPH 0.621371f
@@ -64,21 +64,18 @@ static bool startDriver() {
     general.tx_queue_len = CAN_TX_QUEUE_LEN;
     general.rx_queue_len = CAN_RX_QUEUE_LEN;
     twai_timing_config_t timing = OBD_TIMING;
-    // Only accept 11-bit IDs 0x7E8-0x7EF. In single-filter mode the 11-bit ID is in bits
-    // 31-21; mask bits set to 1 are "don't care" (ESP-IDF TWAI docs, "Acceptance Filter").
-    twai_filter_config_t filter = {};
-    filter.acceptance_code = (uint32_t)OBD_REPLY_ID_FIRST << 21;
-    filter.acceptance_mask = ((uint32_t)0x007 << 21) | 0x001FFFFF;
-    filter.single_filter = true;
+    // Accept everything and pick out replies in requestPid(): this is how it was tested on the
+    // car; the Fit's other traffic is on 11-bit IDs and is skipped there.
+    twai_filter_config_t filter = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
     esp_err_t err = twai_driver_install(&general, &timing, &filter);
     if (err != ESP_OK) {
-        logError("can", "driver install failed", (int)err, esp_err_to_name(err), "");
+        logError("can", "driver install failed", ERR_CAN_INSTALL, esp_err_to_name(err), "");
         return false;
     }
     err = twai_start();
     if (err != ESP_OK) {
-        logError("can", "driver start failed", (int)err, esp_err_to_name(err), "");
+        logError("can", "driver start failed", ERR_CAN_START, esp_err_to_name(err), "");
         twai_driver_uninstall();
         return false;
     }
@@ -128,14 +125,15 @@ static bool readyToSend() {
     if (status.state == TWAI_STATE_BUS_OFF) {
         busOffStreak++;
         if (busOffStreak == 1) {
-            logError("can", "bus off", (int)status.tx_error_counter,
+            logError("can", "bus off", ERR_CAN_BUS_OFF,
                      "sent bits not read back: check wiring, CAN Pal power, termination, bitrate",
-                     "");
+                     "tx error counter " + String(status.tx_error_counter));
         }
         if (busOffStreak >= CAN_BUS_OFF_LIMIT) {
             paused = true;
             pauseStartMs = millis();
-            logError("can", "paused 60 s", busOffStreak, "bus off again and again", "");
+            logError("can", "paused 60 s", ERR_CAN_PAUSED, "bus off again and again",
+                     "bus off " + String(busOffStreak) + " times in a row");
         }
         // Allowed in bus-off; frees the interrupt, so no late frame interrupt can follow
         twai_driver_uninstall();
@@ -156,6 +154,7 @@ static int requestPid(uint8_t pid, uint8_t* data, int maxBytes) {
 
     twai_message_t request = {};
     request.identifier = OBD_REQUEST_ID;
+    request.extd = 1;
     request.data_length_code = 8;
     // ISO 15765-2 single frame: byte 0 is the number of bytes that follow
     request.data[0] = 2;
@@ -175,9 +174,10 @@ static int requestPid(uint8_t pid, uint8_t* data, int maxBytes) {
         if (twai_receive(&reply, left == 0 ? 1 : left) != ESP_OK) {
             break;
         }
-        // The filter lets some other frames through, so check everything
-        if (reply.extd || reply.rtr || reply.identifier < OBD_REPLY_ID_FIRST ||
-            reply.identifier > OBD_REPLY_ID_LAST || reply.data_length_code < 3) {
+        // Every frame on the bus comes through, so skip all but OBD replies
+        if (!reply.extd || reply.rtr ||
+            (reply.identifier & OBD_REPLY_ID_MASK) != OBD_REPLY_ID_BASE ||
+            reply.data_length_code < 3) {
             continue;
         }
         int length = reply.data[0];
@@ -238,11 +238,13 @@ bool obdRead(ObdReading* out) {
     // SAE J1979: speed = A, km/h
     out->spdMph = data[0] * KMH_TO_MPH;
 
-    if (requestPid(PID_MAF, data, 2) < 2) {
-        return false;
+    // The 2008 Fit does not answer PID 0x10 (tested Dec 15), so MAF is sent as 0, which the
+    // cloud reads as "no fuel data" (trips.py: no MPG for the trip) instead of a wrong value.
+    out->mafGps = 0;
+    if (requestPid(PID_MAF, data, 2) >= 2) {
+        // SAE J1979: MAF = (256 A + B) / 100, g/s
+        out->mafGps = ((uint16_t)data[0] << 8 | data[1]) / 100.0f;
     }
-    // SAE J1979: MAF = (256 A + B) / 100, g/s
-    out->mafGps = ((uint16_t)data[0] << 8 | data[1]) / 100.0f;
 
     if (!fuelChecked) {
         checkFuelSupport();

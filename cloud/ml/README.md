@@ -8,7 +8,6 @@ past trips (avg speed, idle time, trip length), refit after every trip.
 | Path | What |
 |---|---|
 | `cloud/functions/shared/range_model.py` | Model code the cloud runs. Lives in the Function App so it deploys with it. |
-| `cloud/ml/fake_trips.py` | Made-up trips for development, before real trips exist. |
 | `cloud/ml/fake_drive.py` | Made-up 2008 Fit drive, one row per 10 s `tel` message; writes `data/fake_drive.csv`, used by the tests, `replay_drive.py` and the dashboard's demo drive. |
 | `cloud/ml/replay_drive.py` | Sends the made-up drive to IoT Hub as the simulator device, as one or more trips, to test trip processing end to end. |
 | `cloud/ml/tests/` | pytest tests. |
