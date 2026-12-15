@@ -23,6 +23,9 @@ car_range_location_tracker/include/secrets.h
 # Azure Functions local settings (connection strings). Never commit.
 local.settings.json
 
+# Copies of dashboard/ made by cloud/functions/publish.ps1
+cloud/functions/site_files/
+
 # Python virtual environments and caches
 .venv/
 __pycache__/

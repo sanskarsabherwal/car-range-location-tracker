@@ -1,10 +1,11 @@
 """
 File:        api.py
 Module:      cloud / dashboard API
-Description: HTTP Functions the dashboard calls through Azure Static Web Apps, at /api/...
-             (MS2 E9, E11, E15, plan E3). Static Web Apps signs the user in and passes who
-             they are; every route below checks it, and every device route checks the user
-             owns the device. Checks, SQL and JSON live in shared/api_logic.py.
+Description: The dashboard site: its page files at / and its API at /api/... (MS2 E9, E11,
+             E15, plan E3). App Service authentication signs the user in before any request
+             gets here and passes who they are; every API route checks it, and every device
+             route checks the user owns the device. Checks, SQL and JSON live in shared/api_logic.py.
+               GET  /                                the dashboard page and its scripts
                GET  /api/me                          the user and their devices
                GET  /api/vehicles                    vehicle lookup table (E11)
                POST /api/devices                     link a device {"device_id"} (E9, E11)
@@ -22,6 +23,7 @@ Revision:    0.1, 2026-12-15, first version
 import json
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Callable
 
 import azure.functions as func
@@ -32,9 +34,14 @@ from shared.range_model import epa_blend_mpg
 
 bp = func.Blueprint()
 
-# Every route is anonymous at the Functions level: Static Web Apps does the sign-in and
-# linking the Function App lets only it call these (see shared/api_logic.py).
+# Every route is anonymous at the Functions level (no function key): App Service
+# authentication does the sign-in. function_app.py registers these only when DASHBOARD_API is
+# on, which must wait until that sign-in is on (see shared/api_logic.py).
 AUTH = func.AuthLevel.ANONYMOUS
+
+
+# Copies of the dashboard's files, put here by publish.ps1 (gitignored)
+SITE_DIR = Path(__file__).resolve().parent / "site_files"
 
 
 def _json(body, status: int = 200) -> func.HttpResponse:
@@ -55,7 +62,7 @@ def _handle(req: func.HttpRequest, work: Callable, owned: bool = True) -> func.H
     owned:   True if the route has a {device_id} the user must own
     """
     try:
-        principal = api.parse_principal(req.headers.get(api.PRINCIPAL_HEADER))
+        principal = api.parse_principal(req.headers)
         device_id = api.check_device_id(req.route_params.get("device_id")) if owned else None
         conn = db.connect()
         try:
@@ -86,7 +93,11 @@ def _handle(req: func.HttpRequest, work: Callable, owned: bool = True) -> func.H
 
 
 def _body(req: func.HttpRequest) -> dict:
-    """The request's JSON object; ApiError 400 if it is not one."""
+    """The request's JSON object; ApiError 400 if it is not one. The JSON content type is
+    required because other sites' pages cannot send it here without the browser asking first,
+    so they cannot, say, disarm the car with the user's own sign-in (CSRF)."""
+    if not req.headers.get("Content-Type", "").lower().startswith("application/json"):
+        raise api.ApiError(400, "Send JSON")
     try:
         body = req.get_json()
     except ValueError:
@@ -109,23 +120,23 @@ def _send_cfg(query, device_id: str) -> bool:
     return device_messages.send(device_id, device_messages.build_cfg(mpg, float(tank), _now()))
 
 
-@bp.route(route="me", methods=["GET"], auth_level=AUTH)
+@bp.route(route="api/me", methods=["GET"], auth_level=AUTH)
 def api_me(req: func.HttpRequest) -> func.HttpResponse:
     def work(query, execute, user_id, _):
-        principal = api.parse_principal(req.headers.get(api.PRINCIPAL_HEADER))
+        principal = api.parse_principal(req.headers)
         return {"name": principal.name, "provider": principal.provider,
                 "devices": [api.device_json(r) for r in query(api.my_devices_sql(user_id))]}
     return _handle(req, work, owned=False)
 
 
-@bp.route(route="vehicles", methods=["GET"], auth_level=AUTH)
+@bp.route(route="api/vehicles", methods=["GET"], auth_level=AUTH)
 def api_vehicles(req: func.HttpRequest) -> func.HttpResponse:
     def work(query, execute, user_id, _):
         return {"vehicles": [api.vehicle_json(r) for r in query(api.vehicles_sql())]}
     return _handle(req, work, owned=False)
 
 
-@bp.route(route="devices", methods=["POST"], auth_level=AUTH)
+@bp.route(route="api/devices", methods=["POST"], auth_level=AUTH)
 def api_link(req: func.HttpRequest) -> func.HttpResponse:
     """Links a device to the signed-in user. Refused if it is linked already (E9)."""
     def work(query, execute, user_id, _):
@@ -141,7 +152,7 @@ def api_link(req: func.HttpRequest) -> func.HttpResponse:
     return _handle(req, work, owned=False)
 
 
-@bp.route(route="devices/{device_id}/settings", methods=["PUT"], auth_level=AUTH)
+@bp.route(route="api/devices/{device_id}/settings", methods=["PUT"], auth_level=AUTH)
 def api_settings(req: func.HttpRequest) -> func.HttpResponse:
     """Changes vehicle, tank size, low-range threshold or alert topic. Sends cfg after a
     vehicle or tank change (E5) and cmd thr after a threshold change (E8, E9)."""
@@ -160,7 +171,7 @@ def api_settings(req: func.HttpRequest) -> func.HttpResponse:
     return _handle(req, work)
 
 
-@bp.route(route="devices/{device_id}/arm", methods=["POST"], auth_level=AUTH)
+@bp.route(route="api/devices/{device_id}/arm", methods=["POST"], auth_level=AUTH)
 def api_arm(req: func.HttpRequest) -> func.HttpResponse:
     """Arms or disarms. The cloud's own flag decides whether theft alerts are stored (ingest);
     the cmd tells the device whether to send them (E7, E9)."""
@@ -175,7 +186,7 @@ def api_arm(req: func.HttpRequest) -> func.HttpResponse:
     return _handle(req, work)
 
 
-@bp.route(route="devices/{device_id}/messages", methods=["GET"], auth_level=AUTH)
+@bp.route(route="api/devices/{device_id}/messages", methods=["GET"], auth_level=AUTH)
 def api_messages(req: func.HttpRequest) -> func.HttpResponse:
     """Messages since ?since= (Unix s), in the board's own format, for the live map (E1, E2)."""
     def work(query, execute, user_id, device_id):
@@ -193,22 +204,38 @@ def api_messages(req: func.HttpRequest) -> func.HttpResponse:
     return _handle(req, work)
 
 
-@bp.route(route="devices/{device_id}/trips", methods=["GET"], auth_level=AUTH)
+@bp.route(route="api/devices/{device_id}/trips", methods=["GET"], auth_level=AUTH)
 def api_trips(req: func.HttpRequest) -> func.HttpResponse:
     def work(query, execute, user_id, device_id):
         return {"trips": [api.trip_json(r) for r in query(api.trips_sql(device_id))]}
     return _handle(req, work)
 
 
-@bp.route(route="devices/{device_id}/alerts", methods=["GET"], auth_level=AUTH)
+@bp.route(route="api/devices/{device_id}/alerts", methods=["GET"], auth_level=AUTH)
 def api_alerts(req: func.HttpRequest) -> func.HttpResponse:
     def work(query, execute, user_id, device_id):
         return {"alerts": [api.alert_json(r) for r in query(api.alerts_sql(device_id))]}
     return _handle(req, work)
 
 
-@bp.route(route="devices/{device_id}/health", methods=["GET"], auth_level=AUTH)
+@bp.route(route="api/devices/{device_id}/health", methods=["GET"], auth_level=AUTH)
 def api_health(req: func.HttpRequest) -> func.HttpResponse:
     def work(query, execute, user_id, device_id):
         return {"errors": [api.error_json(r) for r in query(api.errors_sql(device_id))]}
     return _handle(req, work)
+
+
+@bp.route(route="{*path}", methods=["GET"], auth_level=AUTH)
+def page(req: func.HttpRequest) -> func.HttpResponse:
+    """The dashboard's page and scripts. Every other path is a 404."""
+    found = api.PAGE_FILES.get(req.route_params.get("path") or "")
+    if found is None:
+        return func.HttpResponse("Not found", status_code=404)
+    name, mimetype = found
+    # no-cache: browsers check for a new version after each publish.
+    # Referrer-Policy: OpenStreetMap refuses map tiles to pages that send no Referer.
+    return func.HttpResponse((SITE_DIR / name).read_bytes(), mimetype=mimetype, charset="utf-8",
+                             headers={"Cache-Control": "no-cache",
+                                      "X-Content-Type-Options": "nosniff",
+                                      "X-Frame-Options": "DENY",
+                                      "Referrer-Policy": "strict-origin-when-cross-origin"})

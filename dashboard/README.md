@@ -26,9 +26,9 @@ then open http://localhost:8000.
 | Load messages | Paste text or open a file. Reads a JSON array, one JSON message per line, or the output of `az iot hub monitor-events`. Other lines (such as `hello 3`) are skipped. | Showing a real bench or car run after the fact |
 | Live URL | Polls a URL every 10 s (adjustable) that returns a JSON array of messages, or `{"messages": [...]}`. | Live messages with `live_feed.py` |
 
-## Signed in (Azure Static Web Apps)
+## Signed in (hosted on the Function App)
 
-When the page is served by the Static Web App with the dashboard API (`cloud/functions/api.py`,
+When the page is served by the Function App with the dashboard API (`cloud/functions/api.py`,
 setup in `cloud/functions/README.md`), `account.js` finds `/api/me` and turns on the account
 features: the signed-in name and **Sign out**, **Link your device** (by the ID on the in-car
 screen), **Arm / Disarm**, **Settings** (vehicle, tank size, low range threshold, ntfy phone
@@ -37,7 +37,8 @@ database every 10 s, and the Trips list comes from the `trips` table instead of 
 out in the page. Served any other way (the `http.server` command above), `/api/me` is missing
 and the page works as before, demo drive included.
 
-`staticwebapp.config.json` makes every page and API route require sign-in (E9).
+Azure's built-in sign-in requires a login for the page and every API route (E9).
+Run `cloud/functions/publish.ps1` to put page changes online.
 
 ### Live messages from the board
 
@@ -97,7 +98,7 @@ same device, `seq` and `ts` as one already shown is skipped, the same rule as th
 
 - The route is made up, but follows real roads.
 - The Live URL source needs the server to allow this page's origin (CORS).
-- Login only works when hosted on the Static Web App. Do not host the page anywhere else with a
+- Login only works when hosted on the Function App. Do not host the page anywhere else with a
   live URL that returns real positions.
 - OpenStreetMap's tile servers are free for light use only, and their usage policy requires the
   attribution shown on the map. Heavy or production use needs another tile provider.

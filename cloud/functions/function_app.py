@@ -18,6 +18,7 @@ Revision:    0.1, 2026-12-03, ingest function
 """
 
 import logging
+import os
 from datetime import datetime, timezone
 from typing import List
 
@@ -31,8 +32,11 @@ from shared.trip_job import process_device
 from shared.trips import devices_to_process_sql
 
 app = func.FunctionApp()
-# Dashboard API routes (api.py)
-app.register_functions(api.bp)
+# Dashboard API routes (api.py). Off unless DASHBOARD_API is "on": the API trusts the sign-in
+# header, which anyone could forge if no login service sits in front of this Function App, so
+# turn it on only once one does (README, Deploy to Azure).
+if os.environ.get("DASHBOARD_API", "").lower() == "on":
+    app.register_functions(api.bp)
 
 
 def _db_functions(conn, cursor):
