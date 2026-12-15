@@ -6,6 +6,7 @@ Description: Checks the made-up drive: every row, sent as a tel message, passes 
 Author(s):   Evan Sipple
 Created:     2026-12-03
 Revision:    0.1, 2026-12-03, first tests
+             0.2, 2026-12-14, firmware header test removed (the board no longer plays the drive)
 """
 
 import csv
@@ -25,12 +26,6 @@ def test_csv_matches_generator():
         saved = [{k: float(v) for k, v in row.items()} for row in csv.DictReader(f)]
     fresh = [{k: float(v) for k, v in row.items()} for row in fake_drive.make_drive()]
     assert saved == fresh
-
-
-def test_firmware_header_matches_generator():
-    """The board's compiled-in table is the same drive as the CSV."""
-    rows = fake_drive.make_drive()
-    assert fake_drive.HEADER_PATH.read_text() == fake_drive.firmware_header(rows)
 
 
 def test_every_row_is_a_valid_tel_message():

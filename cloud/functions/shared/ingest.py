@@ -238,7 +238,7 @@ def store_statements(m: Message) -> list:
                    m.get("fuel"), m.get("maf"), m.get("rng")) + key,
             "insert telemetry"))
     elif m.t == "park":
-        # TODO(Evan): start trip processing (E4) after a new park row is stored.
+        # The trips timer Function (function_app.py) ends the trip at this park on its next run.
         statements.append(Statement(
             "INSERT INTO dbo.parks (device_id, ts, seq, lat, lon, fa, fuel)"
             " SELECT ?, ?, ?, ?, ?, ?, ?"
