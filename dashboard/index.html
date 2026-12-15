@@ -4,7 +4,8 @@ File:        index.html
 Module:      dashboard
 Description: GPS map for the Smart OBD-II Range and Tracking System (plan G, "Live map" and
              "Last parked"). Shows the car's position, its track, the last parked spot and the
-             latest car data on an OpenStreetMap map drawn with Leaflet.
+             latest car data on an OpenStreetMap map drawn with Leaflet, and the trip history
+             (plan G, "Trips") worked out from the tel messages.
              Three data sources:
                - Demo drive: replays cloud/ml/data/fake_drive.csv along the route in route.js in
                  Lincoln, one tel message per row, so the page works with no hardware.
@@ -16,6 +17,7 @@ Description: GPS map for the Smart OBD-II Range and Tracking System (plan G, "Li
 Author(s):   Elliott Suh
 Created:     2026-12-03
 Revision:    0.1, 2026-12-03, first version
+             0.2, 2026-12-14, trip history; the demo drive can play several trips
 -->
 <html lang="en">
 <head>
@@ -205,6 +207,13 @@ Revision:    0.1, 2026-12-03, first version
     .t-tel { color: var(--ink); } .t-park { color: var(--gold); } .t-theft { color: var(--bad); }
     .t-hb, .t-err { color: var(--muted); }
 
+    .trips-wrap { max-height: 260px; overflow-y: auto; }
+    table.trips td.num, table.trips th.num { text-align: right; }
+    table.trips tbody tr { cursor: pointer; }
+    table.trips tbody tr:hover td { background: var(--raised); }
+    table.trips tbody tr.sel td { background: var(--gold-soft); }
+    table.trips .now { color: var(--good); }
+
     label.chk { font-size: 13px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
 
     /* map markers */
@@ -324,6 +333,17 @@ Revision:    0.1, 2026-12-03, first version
             <button class="act" id="fitTrack">Fit track</button>
         </section>
 
+        <section>
+            <h2>Trips</h2>
+            <div class="trips-wrap">
+                <table class="log trips">
+                    <thead><tr><th>Start</th><th class="num">Time</th><th class="num">Miles</th><th class="num">MPG</th></tr></thead>
+                    <tbody id="tripBody"></tbody>
+                </table>
+            </div>
+            <p class="note" id="tripNote">No trips yet.</p>
+        </section>
+
         <details class="more">
             <summary>Details</summary>
             <dl class="facts">
@@ -375,6 +395,15 @@ const STALE_FIX_S = 60;
 // plus one message period.
 const LIVE_WINDOW_S = 40;
 
+// A gap between tel messages longer than this starts a new trip, s. The firmware does not send
+// park messages yet, so a gap is the only sign the engine was off. Our choice: longer than a
+// board restart (the clock has to be set again before messages are saved), shorter than most
+// stops. A park message always ends a trip.
+const TRIP_GAP_S = 300;
+
+// Miles of a trip below which its MPG is not shown (too little driving to mean anything).
+const MIN_TRIP_MI = 0.05;
+
 // Meters per statute mile.
 const M_PER_MI = 1609.344;
 
@@ -392,6 +421,9 @@ const FAKE_DRIVE = [[0.0,719,62.75,2.6],[0.0,789,62.75,2.49],[0.0,741,62.75,2.55
 
 // Device ID the demo messages carry (the simulator's ID).
 const DEMO_DEVICE = "sim-0001";
+
+// Seconds the demo car stays parked between trips. Our choice.
+const DEMO_PARKED_S = 15 * 60;
 
 // ---------------------------------------------------------------------------------------------
 // Map
@@ -549,27 +581,70 @@ function bearing(a, b) {
 }
 
 /**
- * tripStats: Distance, fuel and MPG of the newest trip: the tel messages after the park that
- *            came before the newest tel. While driving that is the trip in progress; once
- *            parked it is the trip that just ended.
+ * splitTrips: Splits a device's tel messages into trips. A trip ends at a park message, or
+ *             where no tel arrived for more than TRIP_GAP_S (engine off; the firmware sends no
+ *             park yet).
+ * msgs: the device's messages, oldest first
+ * returns: trips oldest first, each {tels, park (or null), startTs, endTs, durationS, miles,
+ *          gallons, mpg (null if too little driving), points ([lat, lon] list), ended}
+ */
+function splitTrips(msgs) {
+    const groups = [];
+    let current = null;
+    for (const m of msgs) {
+        if (m.t === "tel") {
+            if (current && m.ts - current.tels[current.tels.length - 1].ts > TRIP_GAP_S) {
+                current = null;
+            }
+            if (!current) {
+                current = { tels: [], park: null };
+                groups.push(current);
+            }
+            current.tels.push(m);
+        } else if (m.t === "park" && current) {
+            current.park = m;
+            current = null;
+        }
+    }
+
+    const nowS = Date.now() / 1000;
+    return groups.map((g, i) => {
+        let miles = 0;
+        let gallons = 0;
+        for (const m of g.tels) {
+            // spd and maf are 10 s averages (MS2 §9.5), so each message is one 10 s window.
+            miles += (m.spd || 0) * TEL_PERIOD_S / 3600;
+            gallons += gallonsIn(m.maf || 0);
+        }
+        const startTs = g.tels[0].ts - TEL_PERIOD_S;
+        const endTs = g.tels[g.tels.length - 1].ts;
+        // The newest trip is still going until a park arrives or the gap has passed.
+        const ended = Boolean(g.park) || i < groups.length - 1 || nowS - endTs > TRIP_GAP_S;
+        return {
+            tels: g.tels,
+            park: g.park,
+            startTs,
+            endTs,
+            durationS: endTs - startTs,
+            miles,
+            gallons,
+            mpg: gallons > 0 && miles > MIN_TRIP_MI ? miles / gallons : null,
+            points: g.tels.filter(m => m.lat !== undefined).map(m => [m.lat, m.lon]),
+            ended,
+        };
+    });
+}
+
+/**
+ * tripStats: Distance, fuel and MPG of the newest trip. While driving that is the trip in
+ *            progress; once parked it is the trip that just ended.
  * msgs: the device's messages, oldest first
  * returns: {miles, gallons, mpg (null if no fuel used yet), ended}
  */
 function tripStats(msgs) {
-    let lastTel = -1;
-    msgs.forEach((m, i) => { if (m.t === "tel") { lastTel = i; } });
-    let startPark = -1;
-    msgs.forEach((m, i) => { if (m.t === "park" && i < lastTel) { startPark = i; } });
-    const ended = msgs.slice(lastTel + 1).some(m => m.t === "park");
-    const tels = msgs.slice(startPark + 1, lastTel + 1).filter(m => m.t === "tel");
-    let miles = 0;
-    let gallons = 0;
-    for (const m of tels) {
-        // spd and maf are 10 s averages (MS2 §9.5), so each message is one 10 s window.
-        miles += (m.spd || 0) * TEL_PERIOD_S / 3600;
-        gallons += gallonsIn(m.maf || 0);
-    }
-    return { miles, gallons, mpg: gallons > 0 && miles > 0.05 ? miles / gallons : null, ended };
+    const trips = splitTrips(msgs);
+    const trip = trips[trips.length - 1];
+    return trip || { miles: 0, gallons: 0, mpg: null, ended: false };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -641,6 +716,7 @@ function render() {
     }
 
     renderReadouts(msgs, now);
+    renderTrips(msgs);
     renderLog(msgs);
     renderStatus(msgs);
 }
@@ -694,6 +770,56 @@ function renderReadouts(msgs, posMsg) {
     document.getElementById("fPark").textContent = park ? fmtTime(park.ts) : "–";
 }
 
+// Start time (startTs) of the trip picked in the Trips table, or null. Its route is drawn on
+// top of the track.
+let selectedTripTs = null;
+const tripLine = L.polyline([], { color: "#5cc9b5", weight: 6, opacity: 0.9 }).addTo(map);
+
+/** Fills the Trips table, newest first, and draws the picked trip's route. */
+function renderTrips(msgs) {
+    const trips = splitTrips(msgs);
+    const picked = trips.find(t => t.startTs === selectedTripTs);
+    if (!picked) {
+        selectedTripTs = null;
+    }
+    tripLine.setLatLngs(picked ? picked.points : []);
+
+    document.getElementById("tripBody").innerHTML = trips.slice().reverse().map(t => `
+        <tr data-start="${t.startTs}" class="${t.startTs === selectedTripTs ? "sel" : ""}"
+            title="${t.gallons.toFixed(3)} gal · ${t.tels.length} messages${t.points.length ? "" : " · no GPS"}${t.park ? " · parked" : ""}">
+            <td>${fmtTime(t.startTs)}${t.ended ? "" : ' <span class="now">now</span>'}</td>
+            <td class="num">${fmtDuration(t.durationS)}</td>
+            <td class="num">${t.miles.toFixed(2)}</td>
+            <td class="num">${t.mpg ? t.mpg.toFixed(1) : "–"}</td>
+        </tr>`).join("");
+
+    const done = trips.filter(t => t.ended && t.mpg);
+    let note = "No trips yet.";
+    if (trips.length) {
+        const miles = done.reduce((s, t) => s + t.miles, 0);
+        const gallons = done.reduce((s, t) => s + t.gallons, 0);
+        note = `${trips.length} trip${trips.length === 1 ? "" : "s"}` +
+               (gallons > 0 ? ` · ${miles.toFixed(1)} mi at ${(miles / gallons).toFixed(1)} MPG over finished trips` : "") +
+               ". Click a trip to show its route.";
+    }
+    document.getElementById("tripNote").textContent = note;
+}
+
+document.getElementById("tripBody").addEventListener("click", e => {
+    const row = e.target.closest("tr");
+    if (!row) {
+        return;
+    }
+    const start = Number(row.dataset.start);
+    selectedTripTs = selectedTripTs === start ? null : start;
+    render();
+    const pts = tripLine.getLatLngs();
+    if (selectedTripTs !== null && pts.length) {
+        document.getElementById("follow").checked = false;
+        map.fitBounds(L.latLngBounds(pts), { padding: [40, 40] });
+    }
+});
+
 function renderLog(msgs) {
     const rows = msgs.slice(-12).reverse().map(m => `<tr>
         <td>${fmtClock(m.ts)}</td>
@@ -746,6 +872,14 @@ function fmtAge(s) {
     if (s < 3600) { return `${Math.round(s / 60)} min`; }
     if (s < 86400) { return `${(s / 3600).toFixed(1)} h`; }
     return `${(s / 86400).toFixed(1)} days`;
+}
+
+/** Trip length as "m:ss" under an hour, else "h:mm". */
+function fmtDuration(s) {
+    s = Math.max(0, Math.round(s));
+    const pad = n => String(n).padStart(2, "0");
+    if (s < 3600) { return `${Math.floor(s / 60)}:${pad(s % 60)}`; }
+    return `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)} h`;
 }
 
 function escapeHtml(s) {
@@ -886,13 +1020,16 @@ const demo = {
     index: 0,          // next FAKE_DRIVE row to send
     miles: 0,          // distance driven so far
     startTs: 0,        // Unix s of the first message
+    nextStartTs: 0,    // earliest start of the next trip, Unix s (0 = now)
     seq: 0,
     timer: null,
 };
 
 function demoStep() {
     if (demo.index === 0) {
-        demo.startTs = Math.floor(Date.now() / 1000);
+        // A later trip starts after the last one's park, even when the replay ran faster
+        // than real time.
+        demo.startTs = Math.max(Math.floor(Date.now() / 1000), demo.nextStartTs);
     }
     if (demo.index < FAKE_DRIVE.length) {
         const [spd, rpm, fuel, maf] = FAKE_DRIVE[demo.index];
@@ -913,14 +1050,18 @@ function demoStep() {
             return;
         }
         demo.seq++;
+        const parkTs = demo.startTs + (demo.index - 1) * TEL_PERIOD_S + 60;
         addMessages([{
-            v: 1, id: DEMO_DEVICE, t: "park", seq: demo.seq,
-            ts: demo.startTs + (demo.index - 1) * TEL_PERIOD_S + 60,
+            v: 1, id: DEMO_DEVICE, t: "park", seq: demo.seq, ts: parkTs,
             lat: last.lat, lon: last.lon, fa: 0, fuel: last.fuel, sim: true,
         }]);
+        // Ready for another trip, from where the car parked, DEMO_PARKED_S later
+        demo.index = 0;
+        demo.nextStartTs = parkTs + DEMO_PARKED_S;
         demoPause();
-        document.getElementById("demoPlay").disabled = true;
-        document.getElementById("demoPlay").textContent = "Done";
+        document.getElementById("demoPlay").textContent = "Next trip";
+        document.getElementById("demoProgress").value = 1;
+        return;
     }
     document.getElementById("demoProgress").value = demo.index / FAKE_DRIVE.length;
 }
@@ -949,7 +1090,7 @@ function demoReset() {
             store.delete(k);
         }
     }
-    Object.assign(demo, { index: 0, miles: 0, seq: 0, startTs: 0 });
+    Object.assign(demo, { index: 0, miles: 0, seq: 0, startTs: 0, nextStartTs: 0 });
     document.getElementById("demoPlay").disabled = false;
     document.getElementById("demoPlay").textContent = "Play";
     document.getElementById("demoProgress").value = 0;
@@ -1001,8 +1142,9 @@ document.getElementById("fileIn").addEventListener("change", e => {
 document.getElementById("clearAll").addEventListener("click", () => {
     demoPause();
     store.clear();
-    Object.assign(demo, { index: 0, miles: 0, seq: 0, startTs: 0 });
+    Object.assign(demo, { index: 0, miles: 0, seq: 0, startTs: 0, nextStartTs: 0 });
     document.getElementById("demoPlay").disabled = false;
+    document.getElementById("demoPlay").textContent = "Play";
     document.getElementById("demoProgress").value = 0;
     refreshDevices();
     render();

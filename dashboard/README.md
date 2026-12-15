@@ -22,15 +22,17 @@ then open http://localhost:8000.
 
 | Source | What it does | Use it for |
 | --- | --- | --- |
-| Demo drive | Replays `cloud/ml/data/fake_drive.csv` (95 rows, one per 10 s) as `tel` messages along the made-up route in `route.js`, then sends a `park` message. Speed: 1×, 10×, 30× or 100×. | The pre-demo backup, and testing the page with no hardware |
+| Demo drive | Replays `cloud/ml/data/fake_drive.csv` (95 rows, one per 10 s) as `tel` messages along the made-up route in `route.js`, then sends a `park` message. **Next trip** drives it again, 15 min later. Speed: 1×, 10×, 30× or 100×. | The pre-demo backup, and testing the page with no hardware |
 | Load messages | Paste text or open a file. Reads a JSON array, one JSON message per line, or the output of `az iot hub monitor-events`. Other lines (such as `hello 3`) are skipped. | Showing a real bench or car run after the fact |
 | Live URL | Polls a URL every 10 s (adjustable) that returns a JSON array of messages, or `{"messages": [...]}`. | Live messages with `live_feed.py`, later the dashboard API Function (plan E3) |
 
 ### Live messages from the board
 
 `live_feed.py` reads IoT Hub and serves the page and its messages on this computer only, exactly as
-the board sent them. Until the board has a GPS fix it sends a made-up position with `"sim":1`, and the
-page shows a SIMULATED GPS badge. Each restart starts with new messages only.
+the board sent them. The board sends `tel` only while the car's engine is running, and has no
+made-up data any more: without a GPS fix a message has no position, and on the bench (no car) it
+sends nothing. The SIMULATED GPS badge now only shows for the demo drive. Each restart starts with
+new messages only.
 
 Once (needs `az login`):
 
@@ -68,6 +70,14 @@ same device, `seq` and `ts` as one already shown is skipped, the same rule as th
 - **Trip MPG:** miles from `spd` × 10 s, and gallons from `maf` × 10 s ÷ 14.7 ÷ 2799 g/gal
   (the constants in `cloud/ml/fake_drive.py`), over the `tel` messages since the last park.
   The demo drive comes out at 8.58 mi and 28.6 MPG.
+- **Trips:** the `tel` messages split into trips. A trip ends at a `park` message, or where no
+  `tel` arrived for more than 5 minutes (the firmware sends no `park` yet, so the gap is how the
+  page sees the engine was off; a board restart's gap is shorter and stays in the same trip). Each
+  trip shows its start, length, miles and MPG, worked out as for Trip MPG; the newest is marked
+  "now" while it is still going. Click a trip to draw its route. In the demo drive, press **Next
+  trip** after a trip ends to drive another one from where the car parked. This is the page's own
+  calculation from the messages it has; once trip processing (plan E2) stores trips in SQL, the
+  list should come from the dashboard API instead.
 - **Stale fix:** a fix older than 60 s (`fa`) draws the car grey and dashed.
 
 ## Known limits
