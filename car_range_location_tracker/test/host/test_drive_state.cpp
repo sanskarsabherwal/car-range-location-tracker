@@ -1,6 +1,5 @@
-// test_drive_state.cpp: plays made-up drives through drive_state.cpp second by second and
-// checks when theft, park and hb go out. Runs on a laptop, no board needed. Also prints one
-// message of each type, which test_host.py gives to the cloud's parser.
+// test_drive_state.cpp: runs made-up drives through drive_state.cpp and checks when theft, park
+// and hb go out. Runs on a laptop; test_host.py checks the messages it prints.
 
 #include "config.h"
 #include "drive_state.h"

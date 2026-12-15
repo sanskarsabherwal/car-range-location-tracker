@@ -1,4 +1,4 @@
-// storage.h: stores unsent messages in a LittleFS flash queue and uploads them oldest first.
+// storage.h: flash queue for unsent messages (sent oldest first) and saved settings.
 
 #pragma once
 
@@ -14,13 +14,13 @@ bool queueAdd(const String& message);
 // Copies the oldest unsent message. False if none.
 bool queuePeek(String& message);
 
-// Removes the message queuePeek() returned, once it was sent
+// Removes the message queuePeek() returned, once it's sent
 void queueMarkSent();
 
 // Number of messages waiting
 size_t queueCount();
 
-// Saves the latest cfg so range uses it after a restart (E5). False if not saved.
+// Saves the latest cfg so range still uses it after a restart (E5). False if not saved.
 bool cfgSave(const CfgData& cfg);
 
 // Reads the saved cfg. False if none was ever saved.
@@ -32,7 +32,7 @@ struct OwnerSettings {
     float lowRangeMi;    // low range threshold, miles (E8)
 };
 
-// Saves the owner settings so they last through a restart. False if not saved.
+// Saves the owner settings so they survive a restart. False if not saved.
 bool ownerSave(const OwnerSettings& settings);
 
 // Reads the saved owner settings. False if none were ever saved.

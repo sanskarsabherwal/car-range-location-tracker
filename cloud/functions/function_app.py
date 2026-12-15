@@ -32,9 +32,8 @@ from shared.trip_job import process_device
 from shared.trips import devices_to_process_sql
 
 app = func.FunctionApp()
-# Dashboard API routes (api.py). Off unless DASHBOARD_API is "on": the API trusts the sign-in
-# header, which anyone could forge if no login service sits in front of this Function App, so
-# turn it on only once one does (README, Deploy to Azure).
+# Dashboard API (api.py), off unless DASHBOARD_API is "on". It trusts the sign-in header, so only
+# turn it on once App Service sign-in is in front of it.
 if os.environ.get("DASHBOARD_API", "").lower() == "on":
     app.register_functions(api.bp)
 
@@ -50,14 +49,12 @@ def _db_functions(conn, cursor):
 
     return query, execute, conn.commit
 
-# Consumer group the ingest function reads with. Only $Default exists on the hub for now;
-# while ingest runs, nothing else (portal, CLI monitor, dashboard) may read with it, or they
-# take messages from each other. TODO(Evan): create an "ingest" consumer group and use it.
+# Only $Default exists for now, so nothing else can read with it while ingest runs.
+# TODO(Evan): create an "ingest" consumer group and use it.
 CONSUMER_GROUP = "$Default"
 
-# IoT Hub system property that holds the device ID the hub authenticated. Source: Microsoft,
-# "Understand and use IoT Hub messages" (iothub-connection-device-id); the azure-functions
-# library strips the "iothub-" prefix in EventHubEvent.iothub_metadata.
+# The device ID IoT Hub authenticated (iothub-connection-device-id in Microsoft's docs; the
+# library drops the "iothub-" prefix)
 DEVICE_ID_PROPERTY = "connection-device-id"
 
 
@@ -71,9 +68,8 @@ DEVICE_ID_PROPERTY = "connection-device-id"
     consumer_group=CONSUMER_GROUP,
     cardinality="many",
 )
-# A database error fails the whole batch, and the host runs it again. Safe because every
-# statement skips rows already stored (E10). Intervals are our choice: long enough to ride
-# out a short Azure SQL outage, short enough to stay inside E1's 30 s target most of the time.
+# A database error retries the whole batch, which is safe since stored rows are skipped (E10).
+# Long enough to ride out a short SQL outage, short enough to usually meet E1's 30 s.
 @app.retry(strategy="exponential_backoff", max_retry_count="5",
            minimum_interval="00:00:02", maximum_interval="00:01:00")
 def ingest(events: List[func.EventHubEvent]) -> None:
@@ -140,16 +136,14 @@ def ingest(events: List[func.EventHubEvent]) -> None:
     logging.info("Ingest batch: %d stored, %d dropped", stored, dropped)
 
 
-# How often trip processing runs, NCRONTAB (seconds first). Our choice: with the 5 minute gap
-# that ends a trip (shared/trips.py TRIP_GAP_S), a trip is stored within about 7 minutes of
-# the engine turning off. About 22,000 runs a month, inside the Consumption plan's free grant.
+# Trip processing every 2 min (NCRONTAB, seconds first), so a trip is stored ~7 min after the
+# engine stops. ~22,000 runs a month, inside the free grant.
 TRIPS_SCHEDULE = "0 */2 * * * *"
 
 
 @app.function_name("trips")
-# Azure runs one copy of a timer function at a time, even across instances, so two runs never
-# process the same trip at once. Source: Microsoft, "Timer trigger for Azure Functions"
-# (Singleton behavior).
+# Azure only runs one copy of a timer function at a time, so two runs never process the same
+# trip (Microsoft, "Timer trigger for Azure Functions")
 @app.timer_trigger(arg_name="timer", schedule=TRIPS_SCHEDULE, run_on_startup=False)
 def trips(timer: func.TimerRequest) -> None:
     """

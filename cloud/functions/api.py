@@ -34,9 +34,8 @@ from shared.range_model import epa_blend_mpg
 
 bp = func.Blueprint()
 
-# Every route is anonymous at the Functions level (no function key): App Service
-# authentication does the sign-in. function_app.py registers these only when DASHBOARD_API is
-# on, which must wait until that sign-in is on (see shared/api_logic.py).
+# No function key on any route: App Service sign-in does the login. Only registered when
+# DASHBOARD_API is on (see function_app.py).
 AUTH = func.AuthLevel.ANONYMOUS
 
 
@@ -93,9 +92,8 @@ def _handle(req: func.HttpRequest, work: Callable, owned: bool = True) -> func.H
 
 
 def _body(req: func.HttpRequest) -> dict:
-    """The request's JSON object; ApiError 400 if it is not one. The JSON content type is
-    required because other sites' pages cannot send it here without the browser asking first,
-    so they cannot, say, disarm the car with the user's own sign-in (CSRF)."""
+    """The request's JSON object, or ApiError 400. Requiring the JSON content type stops other
+    sites from sending requests with the user's sign-in (CSRF)."""
     if not req.headers.get("Content-Type", "").lower().startswith("application/json"):
         raise api.ApiError(400, "Send JSON")
     try:

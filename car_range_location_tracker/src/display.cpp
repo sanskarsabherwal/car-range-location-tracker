@@ -1,4 +1,4 @@
-// display.cpp: the 2.8" ILI9341 screen: range, fuel, trip MPG and alert icon (E6).
+// display.cpp: the 2.8" screen showing range, fuel, trip MPG and the alert icon (E6).
 
 #include "display.h"
 
@@ -7,7 +7,7 @@
 
 #include "pins.h"
 
-// Landscape, 320 x 240 px (TFT_eSPI setRotation(): 1 = landscape)
+// Landscape, 320 x 240 px (1 = landscape in TFT_eSPI)
 #define SCREEN_ROTATION 1
 
 // TFT_eSPI built-in font numbers (loaded in tft_setup.h)
@@ -15,7 +15,7 @@
 #define FONT_MEDIUM 4  // 26 px
 #define FONT_DIGITS 7  // 48 px 7-segment digits; E6 asks for range digits at least 40 px
 
-// Layout, px, for 320 x 240 landscape (our choice). Text is placed by its centre point.
+// Layout in px. Text is placed by its centre point.
 #define RANGE_LABEL_Y 20
 #define RANGE_VALUE_Y 75
 #define LOWER_LABEL_Y 135
@@ -30,8 +30,8 @@
 
 static TFT_eSPI tft;
 
-// Draws `text` centred at (x, y), first clearing the area the widest value `widest` would
-// take, so a shorter new value leaves no trace of the old one.
+// Draws `text` centred at (x, y) after clearing room for `widest`, so a shorter value doesn't
+// leave bits of the old one behind
 static void drawValue(const char* text, const char* widest, int x, int y, int font,
                       uint16_t colour) {
     tft.setTextColor(colour, TFT_BLACK);
@@ -56,8 +56,8 @@ static void drawAlert(bool show) {
 }
 
 void displayBegin(const char* deviceId) {
-    // Chip select HIGH before any SPI use, so the screen does not listen by accident
-    // (CLAUDE.md). TODO(sanskar): also set the touch CS HIGH here once touch is wired.
+    // Chip select HIGH before any SPI use, so the screen doesn't listen by accident
+    // TODO(sanskar): also set the touch CS HIGH here once touch is wired.
     pinMode(TFT_CS, OUTPUT);
     digitalWrite(TFT_CS, HIGH);
 
@@ -66,7 +66,7 @@ void displayBegin(const char* deviceId) {
     tft.fillScreen(TFT_BLACK);
     tft.setTextDatum(MC_DATUM);
 
-    // Labels never change, so they are drawn once
+    // Labels never change, so draw them once
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
     tft.drawString("RANGE (mi)", tft.width() / 2, RANGE_LABEL_Y, FONT_SMALL);
     tft.drawString("FUEL", LEFT_COLUMN_X, LOWER_LABEL_Y, FONT_SMALL);

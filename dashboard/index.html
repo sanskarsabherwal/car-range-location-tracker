@@ -438,9 +438,7 @@ Revision:    0.1, 2026-12-03, first version
 <script>
 "use strict";
 
-// ---------------------------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------------------------
+// --- Constants ---
 
 // Seconds between tel messages while driving. Source: MS2 E1 / §9.5.
 const TEL_PERIOD_S = 10;
@@ -468,10 +466,8 @@ const STALE_FIX_S = 60;
 // plus one message period.
 const LIVE_WINDOW_S = 40;
 
-// A gap between tel messages longer than this starts a new trip, s. The firmware does not send
-// park messages yet, so a gap is the only sign the engine was off. Our choice: longer than a
-// board restart (the clock has to be set again before messages are saved), shorter than most
-// stops. A park message always ends a trip.
+// No tel for this long starts a new trip, s. Our choice: longer than a board restart, shorter
+// than most stops. A park message always ends a trip.
 const TRIP_GAP_S = 300;
 
 // Miles of a trip below which its MPG is not shown (too little driving to mean anything).
@@ -498,14 +494,11 @@ const DEMO_DEVICE = "sim-0001";
 // Seconds the demo car stays parked between trips. Our choice.
 const DEMO_PARKED_S = 15 * 60;
 
-// ---------------------------------------------------------------------------------------------
-// Map
-// ---------------------------------------------------------------------------------------------
+// --- Map ---
 
 const map = L.map("map", { zoomControl: true }).setView(DEMO_START, 15);
 
-// OpenStreetMap's standard tiles. The tile usage policy requires this attribution and a real
-// User-Agent / Referer (a browser sends both); fine for a class demo, not for heavy traffic.
+// OpenStreetMap tiles need this attribution; fine for a class demo, not heavy traffic.
 // Source: https://operations.osmfoundation.org/policies/tiles/
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
@@ -538,9 +531,7 @@ function pinIcon(kind, letter) {
     });
 }
 
-// ---------------------------------------------------------------------------------------------
-// Message store
-// ---------------------------------------------------------------------------------------------
+// --- Message store ---
 
 // Every message seen, keyed by device, seq and ts, so a message sent twice after an outage is
 // kept once (the same rule as the cloud's ingest, E10).
@@ -630,9 +621,7 @@ function refreshDevices() {
         : '<option value="">No device yet</option>';
 }
 
-// ---------------------------------------------------------------------------------------------
-// Calculations
-// ---------------------------------------------------------------------------------------------
+// --- Calculations ---
 
 /** EPA city/highway blend, harmonic, by city share 0..1 (same as range_model.py). */
 function epaBlendMpg(cityShare) {
@@ -655,8 +644,7 @@ function bearing(a, b) {
 
 /**
  * splitTrips: Splits a device's tel messages into trips. A trip ends at a park message, or
- *             where no tel arrived for more than TRIP_GAP_S (engine off; the firmware sends no
- *             park yet).
+ *             after more than TRIP_GAP_S with no tel.
  * msgs: the device's messages, oldest first
  * returns: trips oldest first, each {tels, park (or null), startTs, endTs, durationS, miles,
  *          gallons, mpg (null if too little driving), points ([lat, lon] list), ended}
@@ -720,9 +708,7 @@ function tripStats(msgs) {
     return trip || { miles: 0, gallons: 0, mpg: null, ended: false };
 }
 
-// ---------------------------------------------------------------------------------------------
-// Drawing
-// ---------------------------------------------------------------------------------------------
+// --- Drawing ---
 
 function render() {
     const msgs = deviceMessages();
@@ -927,9 +913,7 @@ function renderStatus(msgs) {
 // Keeps "last seen" honest when nothing new arrives.
 setInterval(() => renderStatus(deviceMessages()), 5000);
 
-// ---------------------------------------------------------------------------------------------
-// Formatting
-// ---------------------------------------------------------------------------------------------
+// --- Formatting ---
 
 function fmtTime(ts) {
     return new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -959,14 +943,11 @@ function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Parsing pasted or loaded text
-// ---------------------------------------------------------------------------------------------
+// --- Parsing pasted or loaded text ---
 
 /**
- * extractMessages: Finds device messages in text.
- * Accepts a JSON array, one JSON object per line, or the multi-line objects that
- * `az iot hub monitor-events` prints ({"event": {"origin": ..., "payload": ...}}).
+ * extractMessages: Finds device messages in a JSON array, one object per line, or the output
+ *                  of `az iot hub monitor-events`.
  * text: the text to read
  * returns: {messages, skipped}
  */
@@ -1059,9 +1040,7 @@ function scanObjects(text) {
     return found;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Demo drive
-// ---------------------------------------------------------------------------------------------
+// --- Demo drive ---
 
 /** Route points [lat, lon] and the cumulative miles at each point. */
 function buildDemoRoute() {
@@ -1185,9 +1164,7 @@ document.getElementById("demoSpeed").addEventListener("change", () => {
     if (demo.timer) { demoPlay(); }
 });
 
-// ---------------------------------------------------------------------------------------------
-// Load messages
-// ---------------------------------------------------------------------------------------------
+// --- Load messages ---
 
 function loadText(text, label) {
     const note = document.getElementById("loadNote");
@@ -1223,9 +1200,7 @@ document.getElementById("clearAll").addEventListener("click", () => {
     render();
 });
 
-// ---------------------------------------------------------------------------------------------
-// Live URL
-// ---------------------------------------------------------------------------------------------
+// --- Live URL ---
 
 const live = { timer: null };
 
@@ -1270,9 +1245,7 @@ document.getElementById("liveStop").addEventListener("click", () => {
     document.getElementById("liveStop").disabled = true;
 });
 
-// ---------------------------------------------------------------------------------------------
-// Controls
-// ---------------------------------------------------------------------------------------------
+// --- Controls ---
 
 function fitTrack() {
     const pts = deviceMessages().filter(m => m.lat !== undefined).map(m => [m.lat, m.lon]);

@@ -42,9 +42,8 @@ PAGE_FILES = {
 # Device IDs: 12 hex digits of the ESP32 MAC (E11), or the simulator's sim-0001.
 DEVICE_ID_PATTERN = re.compile(r"^([0-9A-F]{12}|sim-[0-9]{4})$")
 
-# Longest history the messages route returns, and the default when the page asks for none.
-# Our choice: a full day covers "where was it parked this morning"; the live map asks for
-# only what is new after its first load.
+# Most history the messages route returns, and the default. A day covers "where was it
+# parked this morning"; the live map only asks for new rows after that.
 MAX_MESSAGE_HISTORY = timedelta(days=1)
 DEFAULT_MESSAGE_HISTORY = timedelta(hours=6)
 # Most rows one call returns, per table. Our choice: a day of tel at one per 10 s is 8640.
@@ -141,9 +140,7 @@ def _num(value: Any) -> Optional[float]:
     return None if value is None else float(value)
 
 
-# ---------------------------------------------------------------------------------------------
-# Users and ownership
-# ---------------------------------------------------------------------------------------------
+# --- Users and ownership ---
 
 def upsert_user_sql(p: Principal) -> Statement:
     """Adds the user on first sign-in (E9). Returns their user_id as one row."""
@@ -201,9 +198,7 @@ def device_owner_sql(device_id: str) -> Statement:
                      "device owner")
 
 
-# ---------------------------------------------------------------------------------------------
-# Vehicles and settings
-# ---------------------------------------------------------------------------------------------
+# --- Vehicles and settings ---
 
 def vehicles_sql() -> Statement:
     return Statement(
@@ -314,9 +309,7 @@ def set_armed_sql(device_id: str, armed: bool) -> Statement:
                      (1 if armed else 0, device_id), "set armed")
 
 
-# ---------------------------------------------------------------------------------------------
-# Data for the dashboard
-# ---------------------------------------------------------------------------------------------
+# --- Data for the dashboard ---
 
 def message_window(since: Optional[datetime], now: datetime) -> datetime:
     """Start of the messages route's window: `since`, but no more than a day back."""

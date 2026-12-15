@@ -62,9 +62,8 @@ CREATE TABLE dbo.devices (
     last_lat          DECIMAL(9, 6)  NULL,  -- degrees
     last_lon          DECIMAL(9, 6)  NULL,  -- degrees
     last_fa           INT            NULL,  -- GPS fix age, s (E2)
-    -- ntfy topic for phone alerts (E7, E8), chosen in the dashboard. A secret: anyone who
-    -- knows it can read the alerts, so it is never logged or sent back to the page.
-    -- NULL = alerts off. Added 2026-12-15 (2026-12-15_alerts.sql for older databases).
+    -- ntfy topic for phone alerts (E7, E8), NULL = off. It's a secret (anyone with it can read
+    -- the alerts), so it's never logged or sent back. Older databases: 2026-12-15_alerts.sql.
     ntfy_topic        NVARCHAR(64)   NULL
 );
 

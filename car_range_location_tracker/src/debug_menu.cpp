@@ -1,4 +1,4 @@
-// debug_menu.cpp: one-letter commands typed in the serial monitor to check and test the device.
+// debug_menu.cpp: one-letter serial monitor commands for checking the device.
 
 #include "debug_menu.h"
 
@@ -9,8 +9,7 @@
 #include "error_log.h"
 #include "storage.h"
 
-// How long the "w" test holds the loop task without feeding the watchdog, ms. Longer than
-// WATCHDOG_TIMEOUT_S so the watchdog must fire first.
+// ms the "w" test goes without feeding the watchdog. Longer than its timeout, so it has to fire.
 #define WATCHDOG_TEST_HOLD_MS ((WATCHDOG_TIMEOUT_S + 5) * 1000UL)
 
 // Prints the list of commands
@@ -87,12 +86,12 @@ static void printStatus(DebugStatusFiller fillStatus) {
     Serial.println("----------------");
 }
 
-// Stops feeding the watchdog from this task, so it must restart the board (E14)
+// Stops feeding the watchdog so it restarts the board (E14)
 static void watchdogTest() {
     Serial.println("Watchdog test: not feeding the watchdog. Expect a restart and");
     Serial.println("\"Reset reason: task watchdog\" after the boot text.");
     delay(WATCHDOG_TEST_HOLD_MS);
-    // Only reached if the watchdog did not fire
+    // Only gets here if the watchdog didn't fire
     logError("debug", "watchdog test failed", ERR_WDT_TEST_FAILED, "no restart", "");
 }
 
@@ -113,7 +112,7 @@ void debugMenuCheck(DebugStatusFiller fillStatus) {
         watchdogTest();
     } else if (key == 'r') {
         Serial.println("Restarting");
-        // Lets the line above finish printing before the restart
+        // Let the line above finish printing before the restart
         Serial.flush();
         esp_restart();
     }

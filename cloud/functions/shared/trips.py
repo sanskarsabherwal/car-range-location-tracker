@@ -21,14 +21,11 @@ from typing import List, Optional, Sequence
 from shared.ingest import Statement
 from shared.range_model import TEL_PERIOD_S, TripFeatures, trip_features
 
-# A gap between tel messages longer than this ends a trip, s. The firmware sends no park
-# message yet, so a gap is the only sign the engine was off (tel is sent only while
-# RPM > 0, E1). Our choice: longer than a board restart, shorter than most stops. Same value
-# as TRIP_GAP_S in dashboard/index.html.
+# A gap between tels longer than this ends a trip, s. Longer than a board restart, shorter than
+# most stops. Same as TRIP_GAP_S in dashboard/index.html.
 TRIP_GAP_S = 300
 
-# Fuel from air: stoichiometric air-fuel ratio of gasoline, and grams of gasoline per US gal.
-# Source: cloud/ml/fake_drive.py (AIR_FUEL_RATIO, GASOLINE_G_PER_GAL), which cites them.
+# Air-fuel ratio of gasoline and grams per US gallon (sources cited in cloud/ml/fake_drive.py)
 AIR_FUEL_RATIO = 14.7
 GASOLINE_G_PER_GAL = 2799.0
 
@@ -36,9 +33,8 @@ GASOLINE_G_PER_GAL = 2799.0
 # MIN_TRIP_MI in dashboard/index.html.
 MIN_MPG_TRIP_MI = 0.05
 
-# Shortest trip that trains the range model and counts toward its first 5 trips, miles.
-# Our choice (team decision, cloud/ml/README.md): MPG over a few hundred yards is mostly
-# noise from idling and the engine warming up.
+# Shortest trip, miles, that trains the model. MPG over a few hundred yards is mostly idling
+# and warm-up noise (team decision, cloud/ml/README.md).
 MIN_MODEL_TRIP_MI = 1.0
 
 # GPS cross-check of the speed-based distance. A fix counts if it is at most this old, s
@@ -290,9 +286,7 @@ def is_low_range(fuel_pct: Optional[float], tank_gal: Optional[float], mpg: Opti
     return range_mi(fuel_pct, tank_gal, mpg) < threshold_mi
 
 
-# ---------------------------------------------------------------------------------------------
-# SQL (pyodbc "?" placeholders). Every insert is safe to run twice.
-# ---------------------------------------------------------------------------------------------
+# --- SQL (pyodbc "?" placeholders). Every insert is safe to run twice. ---
 
 def devices_to_process_sql() -> Statement:
     """Devices with telemetry newer than their newest trip's end (or with no trip yet)."""

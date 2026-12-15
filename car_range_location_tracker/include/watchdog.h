@@ -1,8 +1,8 @@
-// watchdog.h: task watchdog, modem watchdog and reset reason recording.
+// watchdog.h: task watchdog and recording why the board last restarted (E14).
 
 #pragma once
 
-// Starts the task watchdog (E14). Call first in setup(). False if it failed (logged).
+// Starts the task watchdog. Call first in setup(). False if it failed (logged).
 bool watchdogBegin();
 
 // Watches the calling task, which must then feed it. False if it failed (logged).
@@ -17,5 +17,5 @@ void watchdogPause();
 // Watches the calling task again
 void watchdogResume();
 
-// Logs the last restart if it was a fault (E14). Call after errorLogBegin().
+// Logs the last restart if it was a fault. Call after errorLogBegin().
 void watchdogRecordResetReason();

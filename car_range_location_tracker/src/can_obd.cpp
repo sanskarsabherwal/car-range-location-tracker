@@ -1,4 +1,4 @@
-// can_obd.cpp: reads OBD-II PIDs (speed, RPM, fuel, air flow) over CAN through the TWAI controller.
+// can_obd.cpp: reads speed, RPM, fuel and air flow from the car over CAN.
 
 #include "can_obd.h"
 
@@ -8,18 +8,17 @@
 #include "error_log.h"
 #include "pins.h"
 
-// OBD-II over CAN (ISO 15765-4) with 29-bit IDs at 500 kbit/s. Tested on the 2008 Fit
-// (Dec 15): 250 kbit/s went bus off, and 11-bit requests (0x7DF, 0x7E0) got no answer. Matches
-// FitFreak forum post #12 ("ISO 15765-4 (CAN 29/500)").
+// The Fit uses 29-bit IDs at 500 kbit/s (FitFreak forum, confirmed in our car Dec 15).
+// 250 kbit/s went bus off and 11-bit requests got no answer.
 #define OBD_TIMING TWAI_TIMING_CONFIG_500KBITS()
 
-// 29-bit functional (broadcast) request ID, tester address 0xF1 (ISO 15765-4)
+// 29-bit broadcast request ID from tester address 0xF1 (ISO 15765-4)
 #define OBD_REQUEST_ID 0x18DB33F1
-// Replies come from 0x18DAF1xx, xx = the answering computer (0x0E on the Fit, seen Dec 15)
+// Replies come from 0x18DAF1xx, where xx is the answering computer (0x0E on the Fit)
 #define OBD_REPLY_ID_BASE 0x18DAF100
 #define OBD_REPLY_ID_MASK 0xFFFFFF00
 
-// SAE J1979 service 01 ("show current data"); a reply's service byte is this + 0x40
+// Service 01 is "show current data" (SAE J1979); replies use 0x41
 #define OBD_SERVICE_CURRENT 0x01
 #define OBD_REPLY_OFFSET 0x40
 
@@ -32,60 +31,52 @@
 #define PID_MAF 0x10
 #define PID_FUEL 0x2F
 
-// Milliseconds to wait for a reply: ISO 15765-4 P2 max is 50 ms
+// ms to wait for a reply (ISO 15765-4 P2 max)
 #define OBD_REPLY_TIMEOUT_MS 50
-// Unused bytes of a request are padded with this (ISO 15765-4 recommends 0x55 or 0xAA)
+// Padding for unused request bytes (ISO 15765-4 suggests 0x55 or 0xAA)
 #define OBD_PAD_BYTE 0x55
-// TWAI driver queues, frames (our choice)
+// CAN driver queue sizes, frames
 #define CAN_TX_QUEUE_LEN 5
 #define CAN_RX_QUEUE_LEN 10
 #define KMH_TO_MPH 0.621371f
-// MAF requests in a row with no answer before the car counts as having no MAF sensor, so
-// later reads skip the 50 ms wait (our choice: a few, in case one reply is lost)
+// Missed MAF replies in a row before we decide the car has no MAF sensor and stop asking
 #define MAF_MISS_LIMIT 3
 
-// Air flow estimate for cars with a manifold pressure (MAP) sensor instead of a MAF sensor,
-// like the 2008 Fit (it does not answer PID 0x10, tested Dec 15). Speed-density method:
-// air mass per intake stroke = air density (from pressure and temperature, ideal gas law) x
-// displacement x volumetric efficiency, and a 4-stroke engine takes one intake per 2
-// revolutions, so RPM / 120 cycles per second:
-//   g/s = 1000 x MAP(kPa) x displacement(L) x VE x RPM / (120 x R_air x T(K))
-// Engine displacement, L: the Fit's L15A is 1497 cc (Honda 2008 Fit specifications).
-#define ENGINE_DISPLACEMENT_L 1.497f
-// Volumetric efficiency, 0-1: our assumption for a small 16-valve engine. The biggest
-// uncertainty here: fuel used, and so trip MPG, scale directly with it.
+// The Fit has a MAP sensor instead of a MAF, so air flow is estimated (speed-density):
+// g/s = 1000 x MAP(kPa) x displacement(L) x VE x RPM / (120 x R_air x T(K))
+#define ENGINE_DISPLACEMENT_L 1.497f  // L, the Fit's L15A is 1497 cc (Honda 2008 Fit specs)
+// Volumetric efficiency, 0-1. Our guess for a small 16-valve engine; trip MPG scales with it.
 #define VOLUMETRIC_EFFICIENCY 0.85f
-// Specific gas constant of dry air, J/(kg K)
+// Gas constant of dry air, J/(kg K)
 #define R_AIR 287.05f
 #define KELVIN_OFFSET 273.15f
-// Intake revolutions per second per RPM for a 4-stroke engine (60 s / 2 revolutions)
+// A 4-stroke engine takes in air once every 2 revolutions, so RPM / 120 per second
 #define RPM_TO_INTAKE_CYCLES_PER_S (1.0f / 120.0f)
-// SAE J1979 PID 0x0F: intake air temperature = A - 40, deg C
+// PID 0x0F: intake temp = A - 40, deg C
 #define INTAKE_TEMP_OFFSET_C 40
 
-// Bus-offs in a row, with no good reply between, before CAN pauses (our choice)
+// Bus offs in a row before CAN pauses
 #define CAN_BUS_OFF_LIMIT 3
-// Milliseconds CAN stays silent after that, so a wiring fault or wrong bitrate does not keep
-// putting error frames on the car's bus (our choice)
+// ms CAN stays quiet after that, so a wiring fault doesn't keep spamming the car's bus
 #define CAN_PAUSE_MS 60000
 
 static bool driverRunning = false;
-// True if the driver could not be installed at all; then CAN is never tried again
+// Driver couldn't be installed at all, so CAN is never tried again
 static bool driverBroken = false;
 static bool everAnswered = false;
-// Whether PID 0x20 has been read yet, and what it said about fuel level
+// Whether PID 0x20 has been read, and whether it says fuel level is supported
 static bool fuelChecked = false;
 static bool fuelSupported = false;
-// MAF answers missed in a row, and whether the car has been found to have no MAF sensor
+// MAF misses in a row, and whether we've decided there's no MAF sensor
 static int mafMisses = 0;
 static bool mafAbsent = false;
 static AirFlowSource airFlowSource = AIR_FLOW_UNKNOWN;
-// Bus-offs since the last good reply; while paused, millis() when the pause started
+// Bus offs since the last good reply, and when the current pause started
 static int busOffStreak = 0;
 static bool paused = false;
 static unsigned long pauseStartMs = 0;
 
-// Installs and starts the TWAI driver. Returns false (and logs why) on failure.
+// Installs and starts the CAN driver. False on failure (logged).
 static bool startDriver() {
     twai_general_config_t general =
         TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)CAN_TX_PIN, (gpio_num_t)CAN_RX_PIN,
@@ -93,8 +84,8 @@ static bool startDriver() {
     general.tx_queue_len = CAN_TX_QUEUE_LEN;
     general.rx_queue_len = CAN_RX_QUEUE_LEN;
     twai_timing_config_t timing = OBD_TIMING;
-    // Accept everything and pick out replies in requestPid(): this is how it was tested on the
-    // car; the Fit's other traffic is on 11-bit IDs and is skipped there.
+    // Accept everything and pick out the replies in requestPid(), which is how it was tested
+    // in the car
     twai_filter_config_t filter = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
     esp_err_t err = twai_driver_install(&general, &timing, &filter);
@@ -120,16 +111,8 @@ bool canBegin() {
     return true;
 }
 
-// Returns true if the controller may send now, and handles bus-off. With no other node on the
-// bus a request only goes unacknowledged, which makes the controller error passive but not
-// bus-off; bus-off means the board cannot read back what it sends (wiring, transceiver power,
-// no termination) or the bitrate is wrong.
-// After bus-off the driver is removed and installed again on the next call, not restarted with
-// twai_initiate_recovery(): in this ESP-IDF (4.4) recovery resets the driver's sent-frame count
-// while a frame can still be in the controller, and its later interrupt fails an assert in
-// twai.c ("tx_msg_count >= 0") and resets the board (seen on the bench, Dec 9).
-// After CAN_BUS_OFF_LIMIT bus-offs in a row it stays silent for CAN_PAUSE_MS. Only the first
-// bus-off of a streak and each pause are logged.
+// True if we can send now. After a bus off the driver is reinstalled instead of recovered,
+// since recovery crashed the board in this ESP-IDF version (bench, Dec 9).
 static bool readyToSend() {
     if (!driverRunning) {
         if (driverBroken) {
@@ -142,7 +125,7 @@ static bool readyToSend() {
             paused = false;
             busOffStreak = 0;
         }
-        // On failure try again next call; startDriver() logs why
+        // If this fails, try again next call
         startDriver();
         return false;
     }
@@ -164,28 +147,28 @@ static bool readyToSend() {
             logError("can", "paused 60 s", ERR_CAN_PAUSED, "bus off again and again",
                      "bus off " + String(busOffStreak) + " times in a row");
         }
-        // Allowed in bus-off; frees the interrupt, so no late frame interrupt can follow
+        // Uninstalling also frees the interrupt, so no late frame can crash it
         twai_driver_uninstall();
         driverRunning = false;
         return false;
     }
-    // A request still waiting means nothing acknowledged it (no car): the controller keeps
-    // resending it by itself, so do not queue another behind it.
+    // A request still waiting means nothing acked it (no car). The controller keeps resending
+    // it on its own, so don't queue another.
     return status.state == TWAI_STATE_RUNNING && status.msgs_to_tx == 0;
 }
 
-// Sends one service 01 request and waits for its reply. On success copies the reply's data
-// bytes (A, B, ...) into `data` and returns how many there are; returns 0 on no reply.
+// Asks for one PID and waits for the reply. Copies the data bytes into `data` and returns how
+// many there are, or 0 if no reply.
 static int requestPid(uint8_t pid, uint8_t* data, int maxBytes) {
-    // Drop late replies to an earlier request, so they are not read as this one's. The transmit
-    // queue is not cleared: in this ESP-IDF that has the same sent-frame count race as recovery.
+    // Drop late replies to an earlier request. The transmit queue is left alone since clearing
+    // it has the same crash as recovery.
     twai_clear_receive_queue();
 
     twai_message_t request = {};
     request.identifier = OBD_REQUEST_ID;
     request.extd = 1;
     request.data_length_code = 8;
-    // ISO 15765-2 single frame: byte 0 is the number of bytes that follow
+    // Single frame: byte 0 is how many bytes follow
     request.data[0] = 2;
     request.data[1] = OBD_SERVICE_CURRENT;
     request.data[2] = pid;
@@ -203,7 +186,7 @@ static int requestPid(uint8_t pid, uint8_t* data, int maxBytes) {
         if (twai_receive(&reply, left == 0 ? 1 : left) != ESP_OK) {
             break;
         }
-        // Every frame on the bus comes through, so skip all but OBD replies
+        // Every frame on the bus comes through, so skip anything that isn't an OBD reply
         if (!reply.extd || reply.rtr ||
             (reply.identifier & OBD_REPLY_ID_MASK) != OBD_REPLY_ID_BASE ||
             reply.data_length_code < 3) {
@@ -230,7 +213,7 @@ static int requestPid(uint8_t pid, uint8_t* data, int maxBytes) {
     return 0;
 }
 
-// Reads PID 0x20 once to learn whether the car reports fuel level (PID 0x2F)
+// Reads PID 0x20 once to find out if the car reports fuel level (PID 0x2F)
 static void checkFuelSupport() {
     uint8_t data[4];
     if (requestPid(PID_SUPPORTED_21_40, data, 4) < 4) {
@@ -238,21 +221,21 @@ static void checkFuelSupport() {
         return;
     }
     fuelChecked = true;
-    // Bit 31 of A..D is PID 0x21, so PID p is bit (p - 0x21) counting from A's top bit
+    // The top bit of A is PID 0x21, so PID p is bit (p - 0x21) counting from there
     int index = PID_FUEL - 0x21;
     fuelSupported = (data[index / 8] >> (7 - index % 8)) & 1;
     Serial.print("CAN: fuel level (PID 0x2F) is ");
     Serial.println(fuelSupported ? "supported" : "not supported");
 }
 
-// Air flow from manifold pressure, intake air temperature and RPM (speed-density, see
-// ENGINE_DISPLACEMENT_L). Returns false if the car did not answer both PIDs.
+// Estimates air flow from manifold pressure, intake temp and RPM. False if either PID
+// didn't answer.
 static bool estimateAirFlow(uint16_t rpm, float* gps) {
     uint8_t data[1];
     if (requestPid(PID_MAP, data, 1) < 1) {
         return false;
     }
-    // SAE J1979 PID 0x0B: intake manifold absolute pressure = A, kPa
+    // PID 0x0B: manifold pressure = A, kPa
     float mapKpa = data[0];
     if (requestPid(PID_INTAKE_TEMP, data, 1) < 1) {
         return false;
@@ -263,14 +246,13 @@ static bool estimateAirFlow(uint16_t rpm, float* gps) {
     return true;
 }
 
-// Reads air flow from the MAF sensor, or estimates it if the car has none. Sets
-// airFlowSource; mafGps is 0 if neither works.
+// Reads air flow from the MAF sensor, or estimates it if there isn't one. 0 if neither works.
 static void readAirFlow(uint16_t rpm, float* gps) {
     *gps = 0;
     uint8_t data[2];
     if (!mafAbsent) {
         if (requestPid(PID_MAF, data, 2) >= 2) {
-            // SAE J1979: MAF = (256 A + B) / 100, g/s
+            // MAF = (256 A + B) / 100, g/s
             *gps = ((uint16_t)data[0] << 8 | data[1]) / 100.0f;
             mafMisses = 0;
             airFlowSource = AIR_FLOW_MAF;
@@ -285,28 +267,26 @@ static void readAirFlow(uint16_t rpm, float* gps) {
 }
 
 bool obdRead(ObdReading* out) {
-    // Also reinstalls the driver after a bus off, so it must run even while the driver is
-    // stopped (before Dec 15 an early return here kept CAN off until the next restart)
+    // Has to run even when the driver is stopped, since it's what reinstalls it after a bus off
     if (!readyToSend()) {
         return false;
     }
 
     uint8_t data[2];
-    // RPM first: with no car or the ignition off, stop after one wasted wait
+    // RPM first, so with no car or the ignition off we only waste one wait
     if (requestPid(PID_RPM, data, 2) < 2) {
         return false;
     }
-    // SAE J1979: RPM = (256 A + B) / 4
+    // RPM = (256 A + B) / 4
     out->rpm = (uint16_t)(((uint16_t)data[0] << 8 | data[1]) / 4);
 
     if (requestPid(PID_SPEED, data, 1) < 1) {
         return false;
     }
-    // SAE J1979: speed = A, km/h
+    // Speed = A, km/h
     out->spdMph = data[0] * KMH_TO_MPH;
 
-    // The 2008 Fit has no MAF sensor, so this estimates it; 0 if that fails too, which the
-    // cloud reads as "no fuel data" (no MPG for the trip) instead of a wrong value
+    // 0 if this fails too, which the cloud treats as no MPG for the trip rather than a wrong one
     readAirFlow(out->rpm, &out->mafGps);
 
     if (!fuelChecked) {
@@ -315,7 +295,7 @@ bool obdRead(ObdReading* out) {
     out->hasFuel = false;
     out->fuelPct = 0;
     if (fuelSupported && requestPid(PID_FUEL, data, 1) >= 1) {
-        // SAE J1979: fuel level = 100 A / 255, %
+        // Fuel level = 100 A / 255, %
         out->hasFuel = true;
         out->fuelPct = data[0] * 100.0f / 255.0f;
     }

@@ -1,4 +1,4 @@
-// watchdog.cpp: task watchdog, modem watchdog and reset reason recording.
+// watchdog.cpp: task watchdog and recording why the board last restarted (E14).
 
 #include "watchdog.h"
 
@@ -9,13 +9,12 @@
 #include "config.h"
 #include "error_log.h"
 
-// Restart instead of only printing when a task stops feeding (esp_task_wdt_init "panic" flag)
+// Restart, not just print, when a task stops feeding (the "panic" flag)
 #define WATCHDOG_RESTART_ON_TIMEOUT true
 
 bool watchdogBegin() {
-    // The Arduino core already starts the task watchdog at 5 s (sdkconfig
-    // CONFIG_ESP_TASK_WDT_TIMEOUT_S=5); calling init again only changes the timeout and panic
-    // setting (esp_task_wdt.h, esp_task_wdt_init()).
+    // The Arduino core already starts the watchdog at 5 s, so this just changes the timeout and
+    // the panic setting
     esp_err_t err = esp_task_wdt_init(WATCHDOG_TIMEOUT_S, WATCHDOG_RESTART_ON_TIMEOUT);
     if (err != ESP_OK) {
         logError("watchdog", "init failed", ERR_WDT_INIT, esp_err_to_name(err), "");
@@ -25,7 +24,7 @@ bool watchdogBegin() {
 }
 
 bool watchdogWatchThisTask() {
-    // NULL means the calling task (esp_task_wdt.h)
+    // NULL means the calling task
     esp_err_t err = esp_task_wdt_add(NULL);
     if (err != ESP_OK) {
         logError("watchdog", "add task failed", ERR_WDT_ADD, esp_err_to_name(err), "");
@@ -46,7 +45,7 @@ void watchdogResume() {
     esp_task_wdt_add(NULL);
 }
 
-// Returns a short name for a reset reason (names from esp_system.h, esp_reset_reason_t)
+// Short name for a reset reason (from esp_system.h)
 static const char* resetReasonName(esp_reset_reason_t reason) {
     switch (reason) {
         case ESP_RST_POWERON:
@@ -75,7 +74,7 @@ void watchdogRecordResetReason() {
     Serial.print("Reset reason: ");
     Serial.println(resetReasonName(reason));
 
-    // Normal starts are not faults, so they stay out of the error log (it is uploaded as err)
+    // Normal starts aren't faults, so they stay out of the error log
     ErrorCode code;
     switch (reason) {
         case ESP_RST_PANIC:

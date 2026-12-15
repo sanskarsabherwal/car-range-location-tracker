@@ -1,4 +1,4 @@
-// storage.cpp: stores unsent messages in a LittleFS flash queue and uploads them oldest first.
+// storage.cpp: flash queue for unsent messages (sent oldest first) and saved settings.
 
 #include <LittleFS.h>
 #include "storage.h"
@@ -10,24 +10,24 @@
 #define CFG_PATH "/cfg.txt"
 // Owner settings from cmd messages as "armed threshold" (E7, E8)
 #define OWNER_PATH "/owner.txt"
-// Bytes. 12 h of 200-byte messages every 10 s is 864,000 (E10). The partition has 1,441,792
-// (default.csv), so this leaves room for the error log.
+// Bytes. 12 h of 200-byte messages every 10 s is 864,000 (E10), leaving room in the
+// 1,441,792-byte partition for the error log.
 #define QUEUE_MAX_BYTES 1200000
 
-// loop() adds messages while the comms task sends them, so only one may use the file at a time
+// loop() adds messages while the comms task sends them, so the file is behind a lock
 static SemaphoreHandle_t queueLock = nullptr;
 static bool queueReady = false;
 static bool saveFailureLogged = false;
 
-// Where the oldest unsent message starts in the file. Kept in memory only: after a restart
-// sending starts over at the top, and the cloud drops repeats by sequence number.
+// Where the oldest unsent message starts. Only kept in RAM, so a restart resends from the top
+// and the cloud drops the repeats.
 static size_t readOffset = 0;
 static size_t waiting = 0;
 static size_t peekedBytes = 0;
 
 bool storageBegin() {
     queueLock = xSemaphoreCreateMutex();
-    // true = format the partition if it has no file system yet (first boot)
+    // true = format the partition on first boot
     queueReady = (queueLock != nullptr) && LittleFS.begin(true);
     if (!queueReady) {
         logError("storage", "flash queue failed to start", ERR_STORAGE_MOUNT, "unknown", "");
@@ -52,7 +52,7 @@ bool storageBegin() {
     file.close();
 
     if (last != '\n') {
-        // Power was lost mid-write: end that line so the next message is not joined to it
+        // Power was lost mid-write, so end that line before adding more
         File fix = LittleFS.open(QUEUE_PATH, FILE_APPEND);
         fix.print('\n');
         fix.close();
@@ -81,7 +81,7 @@ bool queueAdd(const String& message) {
     if (saved) {
         saveFailureLogged = false;
     } else if (!saveFailureLogged) {
-        // Once per outage, so a full queue does not flood the log
+        // Once per outage, so a full queue doesn't flood the log
         saveFailureLogged = true;
         logError("storage", "message not saved", ERR_QUEUE_SAVE, "flash queue full or write failed",
                  "");
@@ -114,7 +114,7 @@ void queueMarkSent() {
     }
     peekedBytes = 0;
     if (waiting == 0) {
-        // Everything is sent: start a new file so it does not grow forever
+        // Everything's sent, so start a new file instead of letting it grow forever
         LittleFS.remove(QUEUE_PATH);
         readOffset = 0;
     }
@@ -135,7 +135,7 @@ bool cfgSave(const CfgData& cfg) {
     if (!queueReady) {
         return false;
     }
-    // Same lock as the queue: only one task writes to flash at a time
+    // Same lock as the queue, so only one task writes to flash at a time
     xSemaphoreTake(queueLock, portMAX_DELAY);
     File file = LittleFS.open(CFG_PATH, FILE_WRITE);
     bool saved = file && file.printf("%.2f %.2f\n", cfg.mpg, cfg.tank) > 0;

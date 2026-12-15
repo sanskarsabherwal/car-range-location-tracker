@@ -1,8 +1,5 @@
-// route.js: made-up car route on real Lincoln roads, [lat, lon], starting and ending on Vine
-// Street outside Kiewit Hall.
-// Used by the Demo drive in index.html.
-// Source: OSRM public router (router.project-osrm.org), map data (c) OpenStreetMap contributors,
-// thinned to points at least 8 m off the line.
+// route.js: made-up [lat, lon] route on Lincoln roads for the demo drive, from and back to
+// Kiewit Hall. From the OSRM router; map data (c) OpenStreetMap contributors.
 const ROUTE = [
     [40.82085, -96.69647],
     [40.82080, -96.69655],

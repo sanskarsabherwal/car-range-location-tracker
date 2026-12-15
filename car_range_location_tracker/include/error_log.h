@@ -1,14 +1,14 @@
-// error_log.h: logs faults with timestamp, module and code to flash for upload as err messages.
+// error_log.h: logs faults to flash and lines them up to be sent as err messages (E15).
 
 #pragma once
 
 #include <Arduino.h>
 #include "status.h"
 
-// Longest module name, characters (cloud errors.module column, schema.sql)
+// Longest module name, characters (matches the errors.module column in schema.sql)
 #define ERR_MODULE_MAX 16
 
-// One fault waiting to be sent as an err message (E15)
+// One fault waiting to be sent
 struct ErrorUpload {
     char module[ERR_MODULE_MAX + 1];
     ErrorCode code;
@@ -18,11 +18,11 @@ struct ErrorUpload {
 // Mounts flash. Call once at startup, before logError().
 void errorLogBegin();
 
-// Logs a fault to serial and flash and lines it up for upload. detail goes to flash only.
+// Logs a fault to serial and flash and queues it for upload. detail only goes to flash.
 void logError(const char* module, const char* what, ErrorCode code, const char* reason,
               const String& detail);
 
-// Takes the oldest fault waiting for upload. False if none.
+// Takes the oldest fault waiting to be sent. False if none.
 bool errorLogNextUpload(ErrorUpload& out);
 
 // Prints the saved log

@@ -1,4 +1,4 @@
-// drive_state.cpp: decides when to send theft, park and hb from the car's RPM and speed.
+// drive_state.cpp: decides when to send theft, park and hb (E2, E7, E12).
 
 #include "drive_state.h"
 #include "config.h"
@@ -16,12 +16,11 @@ void driveReading(DriveState& state, uint32_t nowMs, uint16_t rpm, float spdMph)
 }
 
 bool driveTheftDue(DriveState& state, uint32_t nowMs, bool armed) {
-    // Disarming, or the car being off for a while, makes the next start a new alert.
-    // driveParkSent() does the same after a normal park.
+    // Disarming or the car sitting off for a while makes the next start a new alert
     if (!armed || nowMs - state.activeMs >= PARK_NO_DATA_MS) {
         state.theftReported = false;
     }
-    // An old reading says nothing about now (car off, or arming long after a drive)
+    // An old reading says nothing about now
     bool fresh = nowMs - state.activeMs < CAR_DATA_STALE_MS;
     return armed && state.active && fresh && !state.theftReported;
 }
@@ -38,8 +37,8 @@ bool driveParkDue(const DriveState& state, uint32_t nowMs, bool fixFresh) {
     if (offMs < PARK_DELAY_MS) {
         return false;
     }
-    // With the ignition off the car stops answering, so silence after standing still is
-    // parking. Silence while moving is a CAN fault (it pauses for 60 s, can_obd.cpp), so wait.
+    // Silence after stopping means the ignition is off. Silence while moving is a CAN fault,
+    // so wait longer.
     if (!state.lastStopped && offMs < PARK_NO_DATA_MS) {
         return false;
     }

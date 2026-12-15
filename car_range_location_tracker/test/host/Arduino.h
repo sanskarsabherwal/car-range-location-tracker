@@ -1,4 +1,4 @@
-// Arduino.h: just enough of Arduino to compile messages.cpp on a laptop, for test_drive_state.cpp.
+// Arduino.h: just enough Arduino to compile messages.cpp on a laptop for the tests.
 
 #pragma once
 

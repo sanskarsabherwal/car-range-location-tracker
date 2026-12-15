@@ -24,7 +24,7 @@ from paho.mqtt.enums import CallbackAPIVersion
 
 HERE = Path(__file__).resolve().parent
 
-# Local secrets (gitignored). 
+# Local secrets (gitignored)
 ENV_PATH = HERE / ".env"
 
 # Root CA that IoT Hub's TLS certificate chains to.
@@ -55,8 +55,7 @@ MSG_VERSION = 1
 
 def load_env(path):
     """
-    Read KEY=VALUE lines from a .env file. A small parser instead of a library, so the
-    simulator depends only on paho-mqtt.
+    Read KEY=VALUE lines from a .env file (own parser, so the only dependency is paho-mqtt).
 
     path: Path to the .env file.
     Returns: dict of key -> value strings.
@@ -79,9 +78,8 @@ def load_env(path):
 
 def make_sas_token(host, device_id, key_b64, ttl_s):
     """
-    Build a device SAS token for the MQTT password, following Microsoft's
-    "Control access to IoT Hub with SAS" doc: HMAC-SHA256 over
-    "<url-encoded resource URI>\\n<expiry>", keyed with the base64-decoded device key.
+    Build a device SAS token for the MQTT password (Microsoft, "Control access to IoT Hub
+    with SAS"): HMAC-SHA256 of "<encoded URI>\\n<expiry>" with the device key.
 
     host: IoT Hub host name, e.g. "myhub.azure-devices.net".
     device_id: device ID registered in the hub.
@@ -133,8 +131,7 @@ def build_tel(device_id, seq):
 
 def main():
     """
-    Connect to IoT Hub as the simulated device, send one tel, wait for the hub's ack, and
-    disconnect.
+    Connect as the simulated device, send one tel, wait for the hub's ack, then disconnect.
 
     Returns: process exit code 0 on success, 1 on any failure (printed to the console).
     """

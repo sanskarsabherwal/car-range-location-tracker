@@ -78,9 +78,7 @@ function cloudDevice() {
     return cloud.devices.find(d => d.device_id === selectedDevice) || cloud.devices[0] || null;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Start-up
-// ---------------------------------------------------------------------------------------------
+// --- Start-up ---
 
 async function cloudStart() {
     let me;
@@ -131,9 +129,7 @@ async function cloudLoadDevice() {
     cloud.listTimer = setInterval(cloudLists, CLOUD_LISTS_S * 1000);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Live data
-// ---------------------------------------------------------------------------------------------
+// --- Live data ---
 
 /** Adds messages newer than the last poll to the map (E1). */
 async function cloudPoll() {
@@ -176,9 +172,7 @@ async function cloudLists() {
     render();
 }
 
-// ---------------------------------------------------------------------------------------------
-// Trips from the database (replaces index.html's own trip splitting while signed in)
-// ---------------------------------------------------------------------------------------------
+// --- Trips from the database (replaces index.html's own trip splitting while signed in) ---
 
 const renderTripsFromMessages = renderTrips;
 
@@ -216,9 +210,7 @@ renderTrips = function (msgs) {
         : "No trips yet. A trip appears a few minutes after the engine is turned off.";
 };
 
-// ---------------------------------------------------------------------------------------------
-// Panels
-// ---------------------------------------------------------------------------------------------
+// --- Panels ---
 
 function renderDevicePanels() {
     const dev = cloudDevice();
@@ -274,9 +266,7 @@ function renderHealth(errors) {
                                         : "No problems logged.", false);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Actions
-// ---------------------------------------------------------------------------------------------
+// --- Actions ---
 
 document.getElementById("linkBtn").addEventListener("click", async () => {
     const id = document.getElementById("linkId").value.trim();

@@ -27,9 +27,8 @@ ROW_PERIOD_S = 10
 # are 10 s averages).
 STEP_S = 1
 
-# Drive plan: (seconds, speed at the end of the segment in mph). Speed changes linearly
-# within a segment. Our choice: a ~17 minute Lincoln-style drive with stops, a 40 mph
-# arterial, and a short 62 mph highway stretch.
+# Drive plan as (seconds, mph at the end), speed changing linearly. About 17 min of Lincoln
+# driving: stops, a 40 mph arterial and a short 62 mph highway stretch.
 SEGMENTS = [
     (30, 0),    # engine on, idling
     (20, 25), (60, 25), (20, 0), (30, 0),         # city block, stop sign
@@ -50,20 +49,16 @@ GEARS = [(12, 120), (25, 75), (38, 55), (50, 48), (200, 42)]
 # accelerating). Our choice.
 ACCEL_RPM_PER_MPHPS = 150
 
-# Air flow model, g/s. Idle air flow for a warm 1.5 L engine, plus cruise terms (rolling
-# resistance ~ speed, aerodynamic drag ~ speed squared) and an acceleration term. Tuned so
-# steady 62 mph gives ~36 MPG and the whole drive lands near the Fit's EPA combined 30 MPG
-# (FuelEconomy.gov ID 24920: 27 city / 34 highway / 30 combined).
+# Air flow, g/s: idle + rolling (~speed) + drag (~speed squared) + acceleration. Tuned so the
+# drive lands near the Fit's EPA 30 MPG combined (FuelEconomy.gov ID 24920).
 IDLE_MAF_GPS = 2.5
 MAF_PER_MPH = 0.2
 MAF_PER_MPH2 = 0.0018
 MAF_PER_ACCEL = 0.5         # g/s per (mph/s x mph)
 DECEL_MAF_SHARE = 0.4       # share of cruise air flow while slowing (light throttle)
 
-# Fuel from air: stoichiometric air-fuel ratio of gasoline, and gasoline density.
-# Sources: AFR 14.7 is the standard stoichiometric ratio for gasoline; 6.17 lb/gal
-# (2799 g/gal) is the density used by the common OBD-II MPG formula
-# MPG = 7.718 x VSS(km/h) / MAF(g/s). TODO(Evan): cite a primary source for both in docs/.
+# 14.7 is gasoline's stoichiometric air-fuel ratio; 6.17 lb/gal (2799 g/gal) is from the usual
+# OBD MPG formula. TODO(Evan): cite a primary source for both in docs/.
 AIR_FUEL_RATIO = 14.7
 GASOLINE_G_PER_GAL = 2799.0
 

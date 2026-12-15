@@ -25,18 +25,16 @@ logger = logging.getLogger(__name__)
 # ("Until 5 trips are recorded ..."; "Trip 6 uses the Bayesian ridge regression model").
 MIN_TRIPS_FOR_MODEL = 5
 
-# Time covered by one tel message, s. Source: MS2 E1 / §9.5 (one tel every 10 s, and
-# spd and maf are 10 s averages). Each row counts as exactly one window, so rows lost
-# in transit are left out of duration the same way they are left out of fuel used.
+# Seconds each tel covers (one every 10 s, E1). Lost rows drop out of both time and fuel, so
+# they don't skew MPG.
 TEL_PERIOD_S = 10.0
 
-# Below this 10 s average speed, mph, the car counts as idling (engine on, not moving).
-# Not 0 exactly so sensor rounding while creeping in traffic does not count as moving.
+# Below this speed, mph, the car counts as idling. Not exactly 0, so creeping in traffic
+# doesn't count as moving.
 IDLE_SPEED_MPH = 1.0
 
-# Average speeds of the EPA test cycles, mph, used as the all-city and all-highway
-# anchors of the blend. Source: EPA dynamometer drive schedules, FTP-75 (city) and
-# HWFET (highway). TODO(Evan): confirm both values on epa.gov and cite in docs/.
+# Average speeds of EPA's city (FTP-75) and highway (HWFET) tests, mph, the ends of the blend.
+# TODO(Evan): confirm both values on epa.gov and cite in docs/.
 EPA_CITY_CYCLE_SPEED_MPH = 21.2
 EPA_HWY_CYCLE_SPEED_MPH = 48.3
 

@@ -132,9 +132,7 @@ def send(topic: str, notification: Notification) -> bool:
         return False
 
 
-# ---------------------------------------------------------------------------------------------
-# SQL (pyodbc "?" placeholders)
-# ---------------------------------------------------------------------------------------------
+# --- SQL (pyodbc "?" placeholders) ---
 
 def pending_alerts_sql(now: datetime, device_id: Optional[str] = None) -> Statement:
     """Alerts not yet sent, no older than MAX_ALERT_AGE, whose device has a topic; oldest

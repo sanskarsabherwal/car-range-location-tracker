@@ -36,29 +36,21 @@ MAX_SQL_INT = 2_147_483_647
 # Longest module name the errors.module column holds, characters (schema.sql).
 MAX_MODULE_LEN = 16
 
-# Allowed ranges, inclusive, as (min, max, unit). Limits come from the sensor or encoding:
-# - lat/lon: degrees on Earth.
-# - spd: PID 0x0D is one byte, 0-255 km/h = 0-158.4 mph (SAE J1979).
-# - rpm: PID 0x0C is (256A+B)/4, 0-16383.75 rpm (SAE J1979).
-# - fuel: PID 0x2F is 0-100 %.
-# - maf: PID 0x10 is (256A+B)/100, 0-655.35 g/s (SAE J1979).
-# - rng: miles; 2000 is far above any car's tank range, so larger is a bug.
-# - fa: GPS fix age, s; 30 days, beyond which the fix is meaningless.
+# Allowed (min, max) for each field, inclusive. The OBD limits are the most each PID's bytes
+# can hold (SAE J1979).
 RANGES = {
     "lat": (-90.0, 90.0),
     "lon": (-180.0, 180.0),
-    "spd": (0.0, 158.4),
-    "rpm": (0.0, 16383.75),
-    "fuel": (0.0, 100.0),
-    "maf": (0.0, 655.35),
-    "rng": (0.0, 2000.0),
-    "fa": (0, 2_592_000),
+    "spd": (0.0, 158.4),  # PID 0x0D: 0-255 km/h in mph
+    "rpm": (0.0, 16383.75),  # PID 0x0C: (256A+B)/4
+    "fuel": (0.0, 100.0),  # PID 0x2F, %
+    "maf": (0.0, 655.35),  # PID 0x10: (256A+B)/100 g/s
+    "rng": (0.0, 2000.0),  # miles; anything bigger is a bug
+    "fa": (0, 2_592_000),  # GPS fix age, s; older than 30 days is meaningless
 }
 
-# Fields each type must have, and fields it may have. GPS fields are optional everywhere
-# because the device can have no fix yet; fuel is optional because some cars do not
-# support PID 0x2F (MS2 constraint 3); rng is sent by the simulator but is not in MS2's
-# example, so it is optional. Source: MS2 §9.5 and plan "Shared contract".
+# Fields each type must have, and fields it may have (MS2 §9.5). GPS is optional since there
+# may be no fix yet, and fuel since some cars lack PID 0x2F.
 REQUIRED = {
     "tel": ("spd", "rpm", "maf"),
     "park": (),
@@ -247,9 +239,8 @@ def store_statements(m: Message) -> list:
             key + (m.get("lat"), m.get("lon"), m.get("fa"), m.get("fuel")) + key,
             "insert park"))
     elif m.t == "theft":
-        # Stored only while the device is armed in the cloud too, so a stray theft message
-        # from a disarmed device never alerts the owner (E7, no false alarms).
-        # TODO(Evan): send the owner notification (E7, <= 60 s) once the channel is chosen.
+        # Only stored if the cloud also has the device armed, so no false alarms (E7)
+        # function_app.py sends the phone alert after this insert (notify.py, E7).
         statements.append(Statement(
             "INSERT INTO dbo.alerts (device_id, alert_type, ts, lat, lon)"
             " SELECT d.device_id, 'theft', ?, ?, ? FROM dbo.devices AS d"

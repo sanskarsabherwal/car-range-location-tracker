@@ -1,20 +1,20 @@
-// debug_menu.h: one-letter commands typed in the serial monitor to check and test the device.
+// debug_menu.h: one-letter serial monitor commands for checking the device.
 
 #pragma once
 
 #include <stdint.h>
 
-// What the "s" command prints; filled by main.cpp, which owns this state
+// What the "s" command prints; main.cpp fills it in
 struct DebugStatus {
-    bool clockSet;           // ESP32 clock holds real UTC time (E16)
-    bool gpsFix;             // GPS has given at least one position since startup
-    uint32_t gpsFixAgeS;     // seconds since that position, if gpsFix
-    bool everSent;           // at least one message reached Azure since startup
-    uint32_t lastSentAgeS;   // seconds since the last message reached Azure, if everSent
+    bool clockSet;           // clock has real UTC time (E16)
+    bool gpsFix;             // GPS has had a fix since startup
+    uint32_t gpsFixAgeS;     // seconds since that fix
+    bool everSent;           // a message has reached Azure since startup
+    uint32_t lastSentAgeS;   // seconds since the last message reached Azure
 };
 
 // Fills a DebugStatus when "s" is typed
 typedef void (*DebugStatusFiller)(DebugStatus& status);
 
-// Runs the command for a typed key, if any. Call from loop() (the "w" test needs that task).
+// Runs the command for a typed key, if any. Call from loop(), since "w" tests that task.
 void debugMenuCheck(DebugStatusFiller fillStatus);

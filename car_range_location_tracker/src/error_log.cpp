@@ -1,4 +1,4 @@
-// error_log.cpp: logs faults with timestamp, module and code to flash for upload as err messages.
+// error_log.cpp: logs faults to flash and lines them up to be sent as err messages (E15).
 
 #include <LittleFS.h>
 #include <time.h>
@@ -7,15 +7,15 @@
 #include "messages.h"
 
 #define ERROR_LOG_PATH "/errors.log"
-// Bytes. The log starts over at this size so it cannot fill the flash (our choice).
+// Bytes. The log starts over at this size so it can't fill the flash.
 #define ERROR_LOG_MAX_BYTES 65536
 
 static bool logReady = false;
-// loop() and the comms task can both log or print, so only one may use the log at a time
+// loop() and the comms task can both log, so the log is behind a lock
 static SemaphoreHandle_t logLock = nullptr;
 
-// Faults waiting for upload, oldest at `pendingStart`. Kept in memory: main.cpp sends them
-// once the clock is set, because the cloud drops messages without a real timestamp.
+// Faults waiting to be sent, oldest at `pendingStart`. main.cpp sends them once the clock is
+// set, since the cloud drops messages without a real time.
 struct PendingError {
     char module[ERR_MODULE_MAX + 1];
     ErrorCode code;
@@ -24,20 +24,20 @@ struct PendingError {
 static PendingError pending[ERR_UPLOAD_MAX];
 static int pendingStart = 0;
 static int pendingCount = 0;
-// millis() of the last upload of each code, so a repeating fault is sent once per gap
+// When each code was last sent, so a repeating fault only goes out once per gap
 static unsigned long lastUploadMs[ERR_CODE_LIMIT];
 static bool everUploaded[ERR_CODE_LIMIT];
 
 void errorLogBegin() {
     logLock = xSemaphoreCreateMutex();
-    // true = format the partition if it has no file system yet (first boot)
+    // true = format the partition on first boot
     logReady = (logLock != nullptr) && LittleFS.begin(true);
     if (!logReady) {
         Serial.println("Error log: flash mount failed");
     }
 }
 
-// Returns the time for a log line: UTC once the clock is set (E16), else seconds since boot
+// Time for a log line: UTC once the clock is set (E16), otherwise seconds since boot
 static String timeText() {
     time_t now = time(nullptr);
     if (now < (time_t)MIN_VALID_UTC) {
@@ -50,8 +50,7 @@ static String timeText() {
     return text;
 }
 
-// Lines the fault up for upload, unless the same code was lined up less than
-// ERR_UPLOAD_GAP_MS ago. Call with logLock held.
+// Queues the fault for upload unless the same code went out recently. Call with logLock held.
 static void addPending(const char* module, ErrorCode code) {
     unsigned long now = millis();
     if (code > 0 && code < ERR_CODE_LIMIT) {
@@ -62,7 +61,7 @@ static void addPending(const char* module, ErrorCode code) {
         lastUploadMs[code] = now;
     }
     if (pendingCount == ERR_UPLOAD_MAX) {
-        // Full: the oldest is dropped, it is still in the flash log
+        // Full, so drop the oldest. It's still in the flash log.
         pendingStart = (pendingStart + 1) % ERR_UPLOAD_MAX;
         pendingCount--;
     }

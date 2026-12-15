@@ -1,4 +1,4 @@
-// messages.cpp: builds the JSON messages the cloud's ingest Function accepts (MS2 §9.5).
+// messages.cpp: builds and reads the JSON messages from the MS2 design.
 
 #include "messages.h"
 
@@ -8,15 +8,14 @@
 
 bool buildTel(const char* deviceId, const TelData& data, String& out) {
     out = "";
-    // Field names, units and decimals as in MS2 §9.5. 5 decimal places of a degree is about
-    // 1 m, finer than the GPS can tell.
+    // Fields as in the MS2 design. 5 decimals of a degree is about 1 m, finer than GPS can tell.
     char position[80] = "";
     if (data.hasFix) {
         snprintf(position, sizeof(position), "\"lat\":%.5f,\"lon\":%.5f,\"fa\":%lu,", data.lat,
                  data.lon, (unsigned long)data.fa);
     }
 
-    // Range comes from fuel level, so both are left out when the car has no fuel PID
+    // Range comes from fuel level, so both are left out if the car has no fuel PID
     char fuel[40] = "";
     if (data.hasFuel) {
         snprintf(fuel, sizeof(fuel), ",\"fuel\":%.2f,\"rng\":%.1f", data.fuel, data.rng);
@@ -31,7 +30,7 @@ bool buildTel(const char* deviceId, const TelData& data, String& out) {
                           (unsigned long)data.ts, position, data.spd, (unsigned)data.rpm,
                           data.maf, fuel);
 
-    // snprintf returns the length it wanted to write, so a cut-off message shows up here
+    // snprintf returns the length it wanted, so a cut-off message shows up here
     if (length < 0 || length > MSG_MAX_BYTES) {
         return false;
     }
@@ -56,7 +55,7 @@ static bool buildEvent(const char* deviceId, const char* type, const EventData& 
     return true;
 }
 
-// Writes ",lat,lon,fa" fields into `text`, or "" without a fix. Returns the length.
+// Writes the lat, lon and fa fields into `text`, or "" with no fix. Returns the length.
 static int positionFields(const EventData& data, char* text, size_t size) {
     text[0] = '\0';
     if (!data.hasFix) {
@@ -76,7 +75,7 @@ bool buildPark(const char* deviceId, const EventData& data, String& out) {
 }
 
 bool buildTheft(const char* deviceId, const EventData& data, String& out) {
-    // MS2's theft has no fix age
+    // theft has no fix age in the MS2 design
     char fields[100];
     int used = 0;
     if (data.hasFix) {
@@ -110,13 +109,13 @@ bool buildErr(const char* deviceId, uint32_t seq, uint32_t ts, const char* modul
     return true;
 }
 
-// Returns where the value of "key" starts in a JSON text, or nullptr if the key is not there.
-// Skips the spaces Python's json.dumps puts after ':' so cloud messages from either format work.
+// Returns where the value of "key" starts, or nullptr if it's not there. Skips the spaces
+// Python's json.dumps puts after ':'.
 static const char* findValue(const char* json, const char* key) {
     char quoted[16];
     snprintf(quoted, sizeof(quoted), "\"%s\"", key);
-    // The same text can also be a value ("t":"cmd" before "cmd":"arm"), so only a match
-    // followed by ':' is the key
+    // The same text can be a value too ("t":"cmd" before "cmd":"arm"), so it's only the key
+    // if a ':' follows
     const char* match = strstr(json, quoted);
     while (match != nullptr) {
         const char* at = match + strlen(quoted);
@@ -135,7 +134,7 @@ static const char* findValue(const char* json, const char* key) {
     return nullptr;
 }
 
-// Reads the number value of "key" into `out`. Returns false if missing or not a number.
+// Reads the number in "key" into `out`. False if it's missing or not a number.
 static bool readNumber(const char* json, const char* key, float& out) {
     const char* at = findValue(json, key);
     if (at == nullptr) {
@@ -146,7 +145,7 @@ static bool readNumber(const char* json, const char* key, float& out) {
     return end != at;
 }
 
-// Copies a payload into `json` as a zero-terminated text. False if it is over MSG_MAX_BYTES.
+// Copies a payload into `json` with a zero at the end. False if it's over MSG_MAX_BYTES.
 static bool copyPayload(const char* payload, unsigned int length, char* json) {
     if (length > MSG_MAX_BYTES) {
         return false;
@@ -167,7 +166,7 @@ static bool stringIs(const char* json, const char* key, const char* expected) {
 }
 
 CfgResult parseCfg(const char* payload, unsigned int length, CfgData& out) {
-    // +1 for the terminating zero; MS2 messages are at most MSG_MAX_BYTES (E13)
+    // +1 for the terminating zero; messages are at most MSG_MAX_BYTES (E13)
     char json[MSG_MAX_BYTES + 1];
     if (!copyPayload(payload, length, json)) {
         return CFG_INVALID;
@@ -202,7 +201,7 @@ CmdResult parseCmd(const char* payload, unsigned int length, CmdData& out) {
     if (!readNumber(json, "v", version) || (int)version != MSG_VERSION) {
         return CMD_INVALID;
     }
-    // Command names from MS2 §9.5 and cloud/functions/shared/device_messages.py (COMMANDS)
+    // Command names from the MS2 design and COMMANDS in device_messages.py
     CmdData cmd = {CMD_ARM, 0};
     if (stringIs(json, "cmd", "arm")) {
         cmd.type = CMD_ARM;
