@@ -45,3 +45,17 @@
 // MAX_THRESHOLD_MI in cloud/functions/shared/device_messages.py, which sends them.
 #define CMD_THR_MIN_MI 5
 #define CMD_THR_MAX_MI 500
+
+// Armed and faster than this, mph, means the car is being stolen, even with the engine off (E7)
+#define THEFT_MIN_SPEED_MPH 3.0f
+// ms the engine must be off before the car counts as parked (E2)
+#define PARK_DELAY_MS 60000UL
+// ms after engine off to wait for a fresh GPS position before sending the last one (E2)
+#define PARK_FIX_WAIT_MS 120000UL
+// A GPS position this old, s, or newer counts as fresh. Our choice: 3 GPS reads.
+#define PARK_FIX_FRESH_S 30
+// ms without an answer from a moving car before it counts as parked anyway. Same as the gap
+// that ends a trip in the cloud (TRIP_GAP_S, cloud/functions/shared/trips.py).
+#define PARK_NO_DATA_MS (5UL * 60UL * 1000UL)
+// ms between heartbeats while parked (E12)
+#define HEARTBEAT_PERIOD_MS (15UL * 60UL * 1000UL)

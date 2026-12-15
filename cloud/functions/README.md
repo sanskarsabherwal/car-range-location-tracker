@@ -28,7 +28,8 @@ What `ingest` does with each message type:
 What `trips` does on each run, for every device with telemetry newer than its last trip:
 
 - **Splits the `tel` rows into trips.** A trip ends at a `park`, or where no `tel` arrived for
-  more than 5 minutes. The firmware sends no `park` yet, so the gap is how a trip ends today.
+  more than 5 minutes. The firmware sends `park` 60 s
+  after the engine stops; the gap covers a `park` that never arrives.
   The dashboard uses the same rule, so both show the same trips.
 - **Waits until a trip is finished.** The newest trip is finished at a `park`, or once nothing
   has been *received* from the device for 5 minutes (received time, so a board uploading its
@@ -48,8 +49,7 @@ What `trips` does on each run, for every device with telemetry newer than its la
   than 20%.
 - **Sends `cfg`** (MS2 §9.5: `{"v":1,"t":"cfg","ts":…,"mpg":…,"tank":…}`) to the device after
   each refit, so the in-car range uses the new MPG (E5). Needs `IOTHUB_SERVICE`. If the board
-  is offline, IoT Hub keeps the message for it. The firmware's `cfg` reader is Sanskar's
-  (not merged yet); until then the board ignores it.
+  is offline, IoT Hub keeps the message for it. The board saves it to flash.
 
 Each device runs in its own transaction; a failure on one is logged and retried next run.
 
@@ -150,7 +150,7 @@ simulator device (needs `simulator/.env` and `pip install -r simulator/requireme
 ```powershell
 python cloud\ml\replay_drive.py --trips 6
 ```
-Add `--no-park` to send no park messages, like the firmware today. About 7 minutes later:
+Add `--no-park` to send no park messages, as when a `park` is lost. About 7 minutes later:
 ```sql
 SELECT trip_id, start_ts, end_ts, distance_mi, mpg, mpg_pred_at_start FROM dbo.trips
 WHERE device_id = 'sim-0001' ORDER BY end_ts;
