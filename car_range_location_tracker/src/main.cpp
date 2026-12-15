@@ -9,6 +9,7 @@
 #include "can_obd.h"
 #include "watchdog.h"
 #include "debug_menu.h"
+#include "display.h"
 #include "config.h"
 
 // Milliseconds between messages (E1)
@@ -50,6 +51,16 @@ static float mafSum = 0;
 static int obdSamples = 0;
 static ObdReading lastObd = {};
 bool waitingForClockShown = false;
+
+// Screen state. Only loop() uses these.
+// millis() of the last OBD-II answer; haveObd is false until the first one
+static bool haveObd = false;
+static unsigned long lastObdOkMs = 0;
+// Since startup. TODO(sanskar): start a new trip when the car parks (E2).
+static double tripMiles = 0;
+static double tripGallons = 0;
+// Seconds per hour, for mph x seconds = miles
+#define SECONDS_PER_HOUR 3600.0f
 
 // Last good GPS position. The comms task writes it and loop() reads it, so only one may use it
 // at a time.
@@ -182,12 +193,31 @@ void commsTask(void* unused) {
     }
 }
 
-// Reads the car once and adds the reading to this 10 s window's averages
+// Miles left for a fuel level: gallons left x predicted MPG (E5)
+// fuelPct: fuel tank level, %
+static float rangeMiles(float fuelPct) {
+    return fuelPct / 100.0f * TANK_GAL * PREDICTED_MPG;
+}
+
+// Reads the car once, adds the reading to this 10 s window's averages and to the trip totals
 static void readObd() {
     ObdReading reading;
     if (!obdRead(&reading)) {
         return;
     }
+    unsigned long now = millis();
+    if (haveObd) {
+        float stepS = (now - lastObdOkMs) / 1000.0f;
+        // A long gap means the car was off, which is not driving
+        if (stepS <= TRIP_MAX_STEP_S) {
+            tripMiles += reading.spdMph * stepS / SECONDS_PER_HOUR;
+            // MAF is grams of air per second; fuel is that divided by the air-fuel ratio
+            tripGallons += reading.mafGps * stepS / AIR_FUEL_RATIO / GASOLINE_G_PER_GAL;
+        }
+    }
+    haveObd = true;
+    lastObdOkMs = now;
+
     spdSum += reading.spdMph;
     mafSum += reading.mafGps;
     obdSamples++;
@@ -213,6 +243,25 @@ static bool fillCarData(TelData& data) {
     return false;
 }
 
+// Redraws the screen from the latest car reading and the trip totals (E5, E6, E8)
+static void updateScreen() {
+    DisplayData screen = {};
+    bool carFresh = haveObd && millis() - lastObdOkMs < CAR_DATA_STALE_MS;
+    // TODO(sanskar): range for cars without the fuel PID, from logged fill-ups (E5)
+    if (carFresh && lastObd.hasFuel) {
+        screen.hasFuel = true;
+        screen.fuelPct = lastObd.fuelPct;
+        screen.hasRange = true;
+        screen.rangeMi = rangeMiles(lastObd.fuelPct);
+        screen.lowRange = screen.rangeMi < LOW_RANGE_DEFAULT_MI;
+    }
+    if (tripGallons >= TRIP_MPG_MIN_GAL) {
+        screen.hasTripMpg = true;
+        screen.tripMpg = tripMiles / tripGallons;
+    }
+    displayUpdate(screen);
+}
+
 // Builds the next tel message and saves it to the flash queue.
 static void saveNextTel() {
     TelData data;
@@ -230,7 +279,7 @@ static void saveNextTel() {
     data.fa = haveFix ? (millis() - fixMs) / 1000 : 0;
     xSemaphoreGive(fixLock);
     // Without a fix the message has no position, which the cloud accepts
-    data.rng = data.fuel / 100.0f * TANK_GAL * PREDICTED_MPG;
+    data.rng = rangeMiles(data.fuel);
 
     String message;
     if (!buildTel(deviceId.c_str(), data, message)) {
@@ -254,6 +303,8 @@ void setup() {
     deviceId = raw_deviceId;
     Serial.print("Device ID: ");
     Serial.println(deviceId);
+    // Shows the device ID so the owner can register it (E11)
+    displayBegin(deviceId.c_str());
 
     // Azure IoT Hub device-to-cloud topic
     topic = "devices/" + deviceId + "/messages/events/";
@@ -308,10 +359,11 @@ void loop() {
         esp_restart();
     }
 
-    // Read the car every second (E3)
+    // Read the car and refresh the screen every second (E3, E6)
     if (millis() - lastObdMs >= OBD_PERIOD_MS) {
         lastObdMs = millis();
         readObd();
+        updateScreen();
     }
 
     // One tel every 10 s, saved even while the modem is reconnecting (E1, E10)
