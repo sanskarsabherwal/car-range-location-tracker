@@ -32,6 +32,29 @@ struct TelData {
 // Builds a tel message into out. False if over MSG_MAX_BYTES.
 bool buildTel(const char* deviceId, const TelData& data, String& out);
 
+// What park, theft and hb carry (MS2 §9.5)
+struct EventData {
+    uint32_t seq;   // counter shared by park, theft and hb (E10)
+    uint32_t ts;    // UTC Unix seconds (E16)
+    bool hasFix;    // false: lat, lon and fa are left out
+    double lat;     // degrees
+    double lon;     // degrees
+    uint32_t fa;    // GPS fix age, s; not in theft
+    bool hasFuel;   // park only. false: fuel is left out
+    float fuel;     // park only: fuel tank level, %
+    float spd;      // theft only: vehicle speed, mph
+    uint16_t rpm;   // theft only: engine RPM
+};
+
+// Builds a park message (engine off for 60 s, E2). False if over MSG_MAX_BYTES.
+bool buildPark(const char* deviceId, const EventData& data, String& out);
+
+// Builds a theft message (started or moved while armed, E7). False if over MSG_MAX_BYTES.
+bool buildTheft(const char* deviceId, const EventData& data, String& out);
+
+// Builds an hb message (every 15 min while parked, E12). False if over MSG_MAX_BYTES.
+bool buildHb(const char* deviceId, const EventData& data, String& out);
+
 // Builds an err message into out (ts: UTC Unix s). False if over MSG_MAX_BYTES.
 bool buildErr(const char* deviceId, uint32_t seq, uint32_t ts, const char* module, int code,
               String& out);

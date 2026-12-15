@@ -76,6 +76,7 @@ ERROR_NAMES = {
     60: "Message too long", 61: "Out of memory", 62: "Comms task stuck, restarted",
     63: "Watchdog test failed",
     70: "Settings from the cloud were invalid", 71: "Settings from the cloud not saved",
+    72: "Command from the cloud was invalid", 73: "Command from the cloud not saved",
 }
 
 

@@ -39,6 +39,60 @@ bool buildTel(const char* deviceId, const TelData& data, String& out) {
     return true;
 }
 
+// Builds a message of `type`: the common fields, then `fields` ("" or ",\"name\":value...")
+static bool buildEvent(const char* deviceId, const char* type, const EventData& data,
+                       const char* fields, String& out) {
+    out = "";
+    // +1 for the terminating zero
+    char buffer[MSG_MAX_BYTES + 1];
+    int length = snprintf(buffer, sizeof(buffer),
+                          "{\"v\":%d,\"id\":\"%s\",\"t\":\"%s\",\"seq\":%lu,\"ts\":%lu%s}",
+                          MSG_VERSION, deviceId, type, (unsigned long)data.seq,
+                          (unsigned long)data.ts, fields);
+    if (length < 0 || length > MSG_MAX_BYTES) {
+        return false;
+    }
+    out = buffer;
+    return true;
+}
+
+// Writes ",lat,lon,fa" fields into `text`, or "" without a fix. Returns the length.
+static int positionFields(const EventData& data, char* text, size_t size) {
+    text[0] = '\0';
+    if (!data.hasFix) {
+        return 0;
+    }
+    return snprintf(text, size, ",\"lat\":%.5f,\"lon\":%.5f,\"fa\":%lu", data.lat, data.lon,
+                    (unsigned long)data.fa);
+}
+
+bool buildPark(const char* deviceId, const EventData& data, String& out) {
+    char fields[100];
+    int used = positionFields(data, fields, sizeof(fields));
+    if (data.hasFuel) {
+        snprintf(fields + used, sizeof(fields) - used, ",\"fuel\":%.2f", data.fuel);
+    }
+    return buildEvent(deviceId, "park", data, fields, out);
+}
+
+bool buildTheft(const char* deviceId, const EventData& data, String& out) {
+    // MS2's theft has no fix age
+    char fields[100];
+    int used = 0;
+    if (data.hasFix) {
+        used = snprintf(fields, sizeof(fields), ",\"lat\":%.5f,\"lon\":%.5f", data.lat, data.lon);
+    }
+    snprintf(fields + used, sizeof(fields) - used, ",\"spd\":%.1f,\"rpm\":%u", data.spd,
+             (unsigned)data.rpm);
+    return buildEvent(deviceId, "theft", data, fields, out);
+}
+
+bool buildHb(const char* deviceId, const EventData& data, String& out) {
+    char fields[100];
+    positionFields(data, fields, sizeof(fields));
+    return buildEvent(deviceId, "hb", data, fields, out);
+}
+
 bool buildErr(const char* deviceId, uint32_t seq, uint32_t ts, const char* module, int code,
               String& out) {
     out = "";

@@ -10,6 +10,7 @@
 #include "watchdog.h"
 #include "debug_menu.h"
 #include "display.h"
+#include "drive_state.h"
 #include "config.h"
 
 // Milliseconds between messages (E1)
@@ -47,6 +48,8 @@ unsigned long lastSendMs = 0;
 uint32_t telSeq = 0;
 // Next err sequence number. Counted apart from telSeq so tel numbers keep having no gaps.
 uint32_t errSeq = 0;
+// Next park, theft or hb sequence number, also apart from telSeq
+static uint32_t eventSeq = 0;
 unsigned long lastObdMs = 0;
 
 // OBD-II readings since the last tel message. Only loop() uses them.
@@ -60,11 +63,21 @@ bool waitingForClockShown = false;
 // millis() of the last OBD-II answer; haveObd is false until the first one
 static bool haveObd = false;
 static unsigned long lastObdOkMs = 0;
-// Since startup. TODO(sanskar): start a new trip when the car parks (E2).
+// Since the car last parked, or since startup
 static double tripMiles = 0;
 static double tripGallons = 0;
 // Seconds per hour, for mph x seconds = miles
 #define SECONDS_PER_HOUR 3600.0f
+
+// Whether the car is driving or parked, and what was reported. Only loop() uses it.
+static DriveState drive = {};
+
+// A theft alert waiting to be sent. Kept apart from the flash queue, which goes out oldest
+// first: after an outage the alert would wait behind hours of tel (E7 allows 10 s). loop()
+// fills it and the comms task empties it, so both go through urgentMux.
+static char urgentMessage[MSG_MAX_BYTES + 1] = "";
+static bool urgentWaiting = false;
+static portMUX_TYPE urgentMux = portMUX_INITIALIZER_UNLOCKED;
 
 // Last good GPS position. The comms task writes it and loop() reads it, so only one may use it
 // at a time.
@@ -104,11 +117,47 @@ static void fillDebugStatus(DebugStatus& status) {
     xSemaphoreGive(fixLock);
 }
 
+// Makes `message` the next one sent. Returns false if an earlier one is still waiting.
+static bool urgentAdd(const String& message) {
+    taskENTER_CRITICAL(&urgentMux);
+    bool added = !urgentWaiting;
+    if (added) {
+        // Fits: the message builders limit messages to MSG_MAX_BYTES
+        strlcpy(urgentMessage, message.c_str(), sizeof(urgentMessage));
+        urgentWaiting = true;
+    }
+    taskEXIT_CRITICAL(&urgentMux);
+    return added;
+}
+
+// Copies the waiting urgent message. Returns false if there is none.
+static bool urgentPeek(String& message) {
+    char copy[MSG_MAX_BYTES + 1];
+    taskENTER_CRITICAL(&urgentMux);
+    bool waiting = urgentWaiting;
+    if (waiting) {
+        memcpy(copy, urgentMessage, sizeof(copy));
+    }
+    taskEXIT_CRITICAL(&urgentMux);
+    // Outside the critical section: a String can allocate memory
+    if (waiting) {
+        message = copy;
+    }
+    return waiting;
+}
+
+// Removes the message urgentPeek() returned, once it was sent
+static void urgentMarkSent() {
+    taskENTER_CRITICAL(&urgentMux);
+    urgentWaiting = false;
+    taskEXIT_CRITICAL(&urgentMux);
+}
+
 // Defined further down, with the other cfg code
 static void onCloudMessage(const char* payload, unsigned int length);
 
-// The only code that uses the modem. Sends saved messages oldest first, and moves on to the
-// next one only after the current one was sent.
+// The only code that uses the modem. Sends a waiting theft alert first, then saved messages
+// oldest first, and moves on to the next one only after the current one was sent.
 void commsTask(void* unused) {
     modemPowerOn();
     // Before joining the network, so it can look for satellites meanwhile
@@ -148,14 +197,19 @@ void commsTask(void* unused) {
             watchdogResume();
         }
 
-        if (queuePeek(message)) {
+        bool urgent = urgentPeek(message);
+        if (urgent || queuePeek(message)) {
             // A publish can rejoin the network first, which can take minutes. If it never
             // returns, loop() restarts the board (COMMS_HANG_RESTART_MS).
             watchdogPause();
             bool sent = mqttPublish(topic.c_str(), message.c_str());
             watchdogResume();
             if (sent) {
-                queueMarkSent();
+                if (urgent) {
+                    urgentMarkSent();
+                } else {
+                    queueMarkSent();
+                }
                 lastSentMs = millis();
                 everSent = true;
                 lastModemOkMs = millis();
@@ -181,7 +235,7 @@ void commsTask(void* unused) {
         // Modem watchdog (E14): messages are waiting, nothing went out for MODEM_WATCHDOG_MS,
         // yet the modem reports signal, so the modem itself is likely stuck. With no signal a
         // restart would not help, so it only checks again later.
-        if (queueCount() > 0 && millis() - lastModemOkMs >= MODEM_WATCHDOG_MS) {
+        if ((urgent || queueCount() > 0) && millis() - lastModemOkMs >= MODEM_WATCHDOG_MS) {
             lastModemOkMs = millis();
             int signal = modemSignalQuality();
             // 99 = no signal or unknown, 0 = weakest (AT+CSQ)
@@ -330,6 +384,7 @@ static void readObd() {
     }
     haveObd = true;
     lastObdOkMs = now;
+    driveReading(drive, now, reading.rpm, reading.spdMph);
 
     spdSum += reading.spdMph;
     mafSum += reading.mafGps;
@@ -405,6 +460,72 @@ static void saveNextTel() {
         Serial.print(message);
         Serial.print(", waiting to send: ");
         Serial.println(queueCount());
+    }
+}
+
+// Fills the fields park, theft and hb share: number, time and last GPS position
+static void fillEvent(EventData& data) {
+    data.seq = eventSeq++;
+    data.ts = (uint32_t)time(nullptr);
+    xSemaphoreTake(fixLock, portMAX_DELAY);
+    data.hasFix = haveFix;
+    data.lat = fixLat;
+    data.lon = fixLon;
+    data.fa = haveFix ? (millis() - fixMs) / 1000 : 0;
+    xSemaphoreGive(fixLock);
+}
+
+// True if the last GPS position is at most PARK_FIX_FRESH_S old
+static bool fixIsFresh() {
+    xSemaphoreTake(fixLock, portMAX_DELAY);
+    bool fresh = haveFix && (millis() - fixMs) / 1000 <= PARK_FIX_FRESH_S;
+    xSemaphoreGive(fixLock);
+    return fresh;
+}
+
+// Sends theft, park and hb when they are due (E2, E7, E12). Call once per second, after
+// readObd(), and only once the clock is set (the cloud needs a real time).
+static void sendDriveEvents() {
+    unsigned long now = millis();
+    String message;
+
+    if (driveTheftDue(drive, now, ownerNow().armed)) {
+        EventData data = {};
+        fillEvent(data);
+        data.spd = lastObd.spdMph;
+        data.rpm = lastObd.rpm;
+        // The build cannot fail: every field has a fixed maximum length, under MSG_MAX_BYTES.
+        // If an earlier alert is still waiting (no signal), this one goes in the queue.
+        if (buildTheft(deviceId.c_str(), data, message) &&
+            (urgentAdd(message) || queueAdd(message))) {
+            driveTheftSent(drive);
+            Serial.println("Started or moved while armed: sending a theft alert");
+        }
+    }
+
+    if (driveParkDue(drive, now, fixIsFresh())) {
+        EventData data = {};
+        fillEvent(data);
+        data.hasFuel = lastObd.hasFuel;
+        data.fuel = lastObd.fuelPct;
+        if (buildPark(deviceId.c_str(), data, message)) {
+            queueAdd(message);
+        }
+        // Even if it was not saved (logged by queueAdd()): the cloud also ends a trip after
+        // 5 minutes without tel
+        driveParkSent(drive, now);
+        tripMiles = 0;
+        tripGallons = 0;
+        Serial.println("Parked");
+    }
+
+    if (driveHeartbeatDue(drive, now)) {
+        EventData data = {};
+        fillEvent(data);
+        if (buildHb(deviceId.c_str(), data, message)) {
+            queueAdd(message);
+        }
+        driveHeartbeatSent(drive, now);
     }
 }
 
@@ -502,6 +623,9 @@ void loop() {
     if (millis() - lastObdMs >= OBD_PERIOD_MS) {
         lastObdMs = millis();
         readObd();
+        if (clockIsSet()) {
+            sendDriveEvents();
+        }
         updateScreen();
     }
 

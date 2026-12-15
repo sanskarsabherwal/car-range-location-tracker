@@ -154,7 +154,7 @@ def main() -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--trips", type=int, default=1, help="number of trips (default 1)")
     parser.add_argument("--no-park", action="store_true",
-                        help="send no park messages, like the firmware today")
+                        help="send no park messages, as when a park is lost")
     parser.add_argument("--dry-run", action="store_true", help="print the messages, send nothing")
     args = parser.parse_args()
     if args.trips < 1:
