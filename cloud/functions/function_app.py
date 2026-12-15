@@ -5,9 +5,13 @@ Description: Azure Functions entry point (Python v2 programming model).
              ingest: reads every device message from IoT Hub's built-in endpoint and stores
              it in Azure SQL by type (MS2 §9.4 step 2, plan E1). Checking and SQL building live
              in shared/ingest.py.
+             trips: every 2 minutes, turns finished drives into trips, refits the range model
+             and flags low range (MS2 E4, E5, E8, plan E2). Logic in shared/trips.py and
+             shared/trip_job.py.
 Author(s):   Evan Sipple
 Created:     2026-12-03
 Revision:    0.1, 2026-12-03, ingest function
+             0.2, 2026-12-14, trips function
 """
 
 import logging
@@ -18,6 +22,8 @@ import azure.functions as func
 
 from shared import db
 from shared.ingest import InvalidMessage, device_exists_sql, parse_message, store_statements
+from shared.trip_job import process_device
+from shared.trips import devices_to_process_sql
 
 app = func.FunctionApp()
 
@@ -96,3 +102,57 @@ def ingest(events: List[func.EventHubEvent]) -> None:
 
     # "stored" includes duplicates that were skipped, since they are already in the database.
     logging.info("Ingest batch: %d stored, %d dropped", stored, dropped)
+
+
+# How often trip processing runs, NCRONTAB (seconds first). Our choice: with the 5 minute gap
+# that ends a trip (shared/trips.py TRIP_GAP_S), a trip is stored within about 7 minutes of
+# the engine turning off. About 22,000 runs a month, inside the Consumption plan's free grant.
+TRIPS_SCHEDULE = "0 */2 * * * *"
+
+
+@app.function_name("trips")
+# Azure runs one copy of a timer function at a time, even across instances, so two runs never
+# process the same trip at once. Source: Microsoft, "Timer trigger for Azure Functions"
+# (Singleton behavior).
+@app.timer_trigger(arg_name="timer", schedule=TRIPS_SCHEDULE, run_on_startup=False)
+def trips(timer: func.TimerRequest) -> None:
+    """
+    trips: Stores finished trips for every device with new telemetry.
+    timer:   timer details (unused)
+    returns: nothing
+    errors:  a database error on one device is logged and rolled back, and the other devices
+             still run; that device is tried again on the next run (safe: nothing is stored
+             twice)
+    """
+    # SQL DATETIME2 columns hold naive UTC (schema.sql)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    inserted = updated = failed = 0
+
+    conn = db.connect()
+    try:
+        cursor = conn.cursor()
+
+        def query(statement):
+            return cursor.execute(statement.sql, statement.params).fetchall()
+
+        def execute(statement):
+            cursor.execute(statement.sql, statement.params)
+
+        devices = [row[0] for row in query(devices_to_process_sql())]
+        for device_id in devices:
+            try:
+                result = process_device(query, execute, device_id, now)
+                conn.commit()
+            except Exception:  # one device's bad data must not stop the others
+                conn.rollback()
+                logging.exception("Trip processing failed for device %s", device_id)
+                failed += 1
+                continue
+            inserted += result.inserted
+            updated += result.updated
+    finally:
+        conn.close()
+
+    if devices:
+        logging.info("Trips run: %d devices, %d trips stored, %d extended, %d failed",
+                     len(devices), inserted, updated, failed)
