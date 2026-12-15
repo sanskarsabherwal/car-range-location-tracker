@@ -47,7 +47,11 @@ enum ErrorCode {
     // cfg message from the cloud (E5)
     ERR_CFG_INVALID = 70,      // cfg missing a field or a value out of range, not used
     ERR_CFG_SAVE = 71,         // cfg used but not saved to flash
+
+    // cmd message from the cloud (E8, E9)
+    ERR_CMD_INVALID = 72,      // cmd unknown or threshold out of range, not used
+    ERR_CMD_SAVE = 73,         // cmd used but not saved to flash
 };
 
 // One more than the largest code, for tables indexed by code
-#define ERR_CODE_LIMIT 72
+#define ERR_CODE_LIMIT 74

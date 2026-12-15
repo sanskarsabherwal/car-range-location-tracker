@@ -128,8 +128,13 @@ void commsTask(void* unused) {
         watchdogFeed();
         commsAliveMs = millis();
 
-        // Runs every pass so Azure's replies are read right away
+        // Runs every pass so Azure's replies are read right away. Not watched: it sends the
+        // keepalive ping, and when that fails on a dropped connection, closing TLS waits on
+        // the modem longer than WATCHDOG_TIMEOUT_S (task watchdog restart in the car, Dec 15).
+        // A call that never returns is still caught by COMMS_HANG_RESTART_MS.
+        watchdogPause();
         mqttLoop();
+        watchdogResume();
 
         // Messages wait for real time (see loop()), so keep trying until the clock is set
         if (!clockIsSet() && millis() - lastClockTryMs >= CLOCK_RETRY_MS) {
@@ -199,10 +204,45 @@ void commsTask(void* unused) {
     }
 }
 
-// Predicted MPG and tank size from the latest cfg (E5). The comms task writes them when a cfg
-// arrives and loop() reads them, so both go through cfgMux.
+// Predicted MPG and tank size from the latest cfg (E5), and the owner settings from cmd (E7,
+// E8). The comms task writes them when a message arrives and loop() reads them, so all go
+// through cfgMux.
 static CfgData vehicle = {PREDICTED_MPG, TANK_GAL};
+static OwnerSettings owner = {false, LOW_RANGE_DEFAULT_MI};
 static portMUX_TYPE cfgMux = portMUX_INITIALIZER_UNLOCKED;
+
+// Returns the current owner settings
+static OwnerSettings ownerNow() {
+    taskENTER_CRITICAL(&cfgMux);
+    OwnerSettings now = owner;
+    taskEXIT_CRITICAL(&cfgMux);
+    return now;
+}
+
+// Makes the device use `settings` and prints them
+static void useOwner(const OwnerSettings& settings, const char* from) {
+    taskENTER_CRITICAL(&cfgMux);
+    owner = settings;
+    taskEXIT_CRITICAL(&cfgMux);
+    Serial.printf("Theft alerts %s, low range below %.0f mi (%s)\n",
+                  settings.armed ? "armed" : "disarmed", settings.lowRangeMi, from);
+}
+
+// Applies one cmd and saves the result (E7, E8, E9)
+static void applyCmd(const CmdData& cmd) {
+    OwnerSettings settings = ownerNow();
+    if (cmd.type == CMD_ARM) {
+        settings.armed = true;
+    } else if (cmd.type == CMD_DISARM) {
+        settings.armed = false;
+    } else {
+        settings.lowRangeMi = (float)cmd.val;
+    }
+    useOwner(settings, "from cloud");
+    if (!ownerSave(settings)) {
+        logError("main", "cmd not saved", ERR_CMD_SAVE, "flash write failed", "");
+    }
+}
 
 // Miles left for a fuel level: gallons left x predicted MPG (E5)
 // fuelPct: fuel tank level, %
@@ -221,28 +261,37 @@ static void useCfg(const CfgData& cfg, const char* from) {
     Serial.printf("Range now uses %.1f MPG, %.1f gal tank (%s)\n", cfg.mpg, cfg.tank, from);
 }
 
-// Handles a message from the cloud. Runs in the comms task. Only cfg is handled so far.
+// Handles a message from the cloud (cfg or cmd). Runs in the comms task. Only messages on the
+// device's own authenticated IoT Hub connection reach here (E9).
 static void onCloudMessage(const char* payload, unsigned int length) {
+    // +1 for the terminating zero; the payload has none
+    char text[MSG_MAX_BYTES + 1];
+    snprintf(text, sizeof(text), "%.*s", (int)length, payload);
     Serial.print("From cloud: ");
-    Serial.write((const uint8_t*)payload, length);
-    Serial.println();
+    Serial.println(text);
 
     CfgData cfg;
-    CfgResult result = parseCfg(payload, length, cfg);
-    if (result == CFG_NOT_CFG) {
+    CfgResult cfgResult = parseCfg(payload, length, cfg);
+    if (cfgResult == CFG_OK) {
+        useCfg(cfg, "from cloud");
+        if (!cfgSave(cfg)) {
+            logError("main", "cfg not saved", ERR_CFG_SAVE, "flash write failed", "");
+        }
         return;
     }
-    if (result == CFG_INVALID) {
-        // +1 for the terminating zero; the payload has none
-        char text[MSG_MAX_BYTES + 1];
-        snprintf(text, sizeof(text), "%.*s", (int)length, payload);
+    if (cfgResult == CFG_INVALID) {
         logError("main", "cfg not used", ERR_CFG_INVALID, "missing field or value out of range",
                  text);
         return;
     }
-    useCfg(cfg, "from cloud");
-    if (!cfgSave(cfg)) {
-        logError("main", "cfg not saved", ERR_CFG_SAVE, "flash write failed", "");
+
+    CmdData cmd;
+    CmdResult cmdResult = parseCmd(payload, length, cmd);
+    if (cmdResult == CMD_OK) {
+        applyCmd(cmd);
+    } else if (cmdResult == CMD_INVALID) {
+        logError("main", "cmd not used", ERR_CMD_INVALID, "unknown command or bad threshold",
+                 text);
     }
 }
 
@@ -300,7 +349,7 @@ static void updateScreen() {
         screen.fuelPct = lastObd.fuelPct;
         screen.hasRange = true;
         screen.rangeMi = rangeMiles(lastObd.fuelPct);
-        screen.lowRange = screen.rangeMi < LOW_RANGE_DEFAULT_MI;
+        screen.lowRange = screen.rangeMi < ownerNow().lowRangeMi;
     }
     if (tripGallons >= TRIP_MPG_MIN_GAL) {
         screen.hasTripMpg = true;
@@ -380,6 +429,10 @@ void setup() {
     CfgData saved;
     if (cfgLoad(saved)) {
         useCfg(saved, "saved");
+    }
+    OwnerSettings savedOwner;
+    if (ownerLoad(savedOwner)) {
+        useOwner(savedOwner, "saved");
     }
     // On failure the board still runs, without car data (logged by canBegin())
     canBegin();

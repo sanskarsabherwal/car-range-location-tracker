@@ -61,22 +61,24 @@ bool buildErr(const char* deviceId, uint32_t seq, uint32_t ts, const char* modul
 static const char* findValue(const char* json, const char* key) {
     char quoted[16];
     snprintf(quoted, sizeof(quoted), "\"%s\"", key);
-    const char* at = strstr(json, quoted);
-    if (at == nullptr) {
-        return nullptr;
+    // The same text can also be a value ("t":"cmd" before "cmd":"arm"), so only a match
+    // followed by ':' is the key
+    const char* match = strstr(json, quoted);
+    while (match != nullptr) {
+        const char* at = match + strlen(quoted);
+        while (*at == ' ') {
+            at++;
+        }
+        if (*at == ':') {
+            at++;
+            while (*at == ' ') {
+                at++;
+            }
+            return at;
+        }
+        match = strstr(match + 1, quoted);
     }
-    at += strlen(quoted);
-    while (*at == ' ') {
-        at++;
-    }
-    if (*at != ':') {
-        return nullptr;
-    }
-    at++;
-    while (*at == ' ') {
-        at++;
-    }
-    return at;
+    return nullptr;
 }
 
 // Reads the number value of "key" into `out`. Returns false if missing or not a number.
@@ -90,17 +92,33 @@ static bool readNumber(const char* json, const char* key, float& out) {
     return end != at;
 }
 
-CfgResult parseCfg(const char* payload, unsigned int length, CfgData& out) {
-    // +1 for the terminating zero; MS2 messages are at most MSG_MAX_BYTES (E13)
-    char json[MSG_MAX_BYTES + 1];
+// Copies a payload into `json` as a zero-terminated text. False if it is over MSG_MAX_BYTES.
+static bool copyPayload(const char* payload, unsigned int length, char* json) {
     if (length > MSG_MAX_BYTES) {
-        return CFG_INVALID;
+        return false;
     }
     memcpy(json, payload, length);
     json[length] = '\0';
+    return true;
+}
 
-    const char* type = findValue(json, "t");
-    if (type == nullptr || strncmp(type, "\"cfg\"", 5) != 0) {
+// True if the string value of "key" is exactly `expected`
+static bool stringIs(const char* json, const char* key, const char* expected) {
+    const char* at = findValue(json, key);
+    if (at == nullptr || *at != '"') {
+        return false;
+    }
+    size_t length = strlen(expected);
+    return strncmp(at + 1, expected, length) == 0 && at[1 + length] == '"';
+}
+
+CfgResult parseCfg(const char* payload, unsigned int length, CfgData& out) {
+    // +1 for the terminating zero; MS2 messages are at most MSG_MAX_BYTES (E13)
+    char json[MSG_MAX_BYTES + 1];
+    if (!copyPayload(payload, length, json)) {
+        return CFG_INVALID;
+    }
+    if (!stringIs(json, "t", "cfg")) {
         return CFG_NOT_CFG;
     }
     float version = 0;
@@ -115,4 +133,37 @@ CfgResult parseCfg(const char* payload, unsigned int length, CfgData& out) {
     }
     out = cfg;
     return CFG_OK;
+}
+
+CmdResult parseCmd(const char* payload, unsigned int length, CmdData& out) {
+    // +1 for the terminating zero
+    char json[MSG_MAX_BYTES + 1];
+    if (!copyPayload(payload, length, json)) {
+        return CMD_INVALID;
+    }
+    if (!stringIs(json, "t", "cmd")) {
+        return CMD_NOT_CMD;
+    }
+    float version = 0;
+    if (!readNumber(json, "v", version) || (int)version != MSG_VERSION) {
+        return CMD_INVALID;
+    }
+    // Command names from MS2 §9.5 and cloud/functions/shared/device_messages.py (COMMANDS)
+    CmdData cmd = {CMD_ARM, 0};
+    if (stringIs(json, "cmd", "arm")) {
+        cmd.type = CMD_ARM;
+    } else if (stringIs(json, "cmd", "disarm")) {
+        cmd.type = CMD_DISARM;
+    } else if (stringIs(json, "cmd", "thr")) {
+        float val = 0;
+        if (!readNumber(json, "val", val) || val < CMD_THR_MIN_MI || val > CMD_THR_MAX_MI) {
+            return CMD_INVALID;
+        }
+        cmd.type = CMD_THRESHOLD;
+        cmd.val = (int)val;
+    } else {
+        return CMD_INVALID;
+    }
+    out = cmd;
+    return CMD_OK;
 }

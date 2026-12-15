@@ -51,3 +51,25 @@ enum CfgResult {
 
 // Reads mpg and tank from a cloud message (payload is not zero-terminated).
 CfgResult parseCfg(const char* payload, unsigned int length, CfgData& out);
+
+// Commands from the owner (MS2 §9.5 "cmd"), sent from the dashboard (E7, E8, E9)
+enum CmdType {
+    CMD_ARM,        // start theft alerts (E7)
+    CMD_DISARM,     // stop theft alerts
+    CMD_THRESHOLD,  // "thr": new low range threshold (E8)
+};
+
+struct CmdData {
+    CmdType type;
+    int val;  // threshold, miles; only for CMD_THRESHOLD
+};
+
+// What parseCmd() found in a cloud message
+enum CmdResult {
+    CMD_OK,       // a known command with valid values
+    CMD_NOT_CMD,  // some other message type
+    CMD_INVALID,  // a cmd with an unknown command or a threshold out of range
+};
+
+// Reads a cmd from a cloud message (payload is not zero-terminated).
+CmdResult parseCmd(const char* payload, unsigned int length, CmdData& out);

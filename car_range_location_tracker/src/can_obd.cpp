@@ -285,9 +285,8 @@ static void readAirFlow(uint16_t rpm, float* gps) {
 }
 
 bool obdRead(ObdReading* out) {
-    if (!driverRunning) {
-        return false;
-    }
+    // Also reinstalls the driver after a bus off, so it must run even while the driver is
+    // stopped (before Dec 15 an early return here kept CAN off until the next restart)
     if (!readyToSend()) {
         return false;
     }

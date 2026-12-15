@@ -12,8 +12,7 @@
 // slowest normal pass, a full network rejoin (~10 min, modem_mqtt.cpp)
 #define COMMS_HANG_RESTART_MS (20UL * 60UL * 1000UL)
 
-// Range below which the low range icon shows, miles (E8, MS2 default)
-// TODO(sanskar): use the threshold from the latest cmd message (E8, E9).
+// Range below which the low range icon shows, miles (E8, MS2 default), until a cmd "thr" sets it
 #define LOW_RANGE_DEFAULT_MI 50.0f
 
 // ms without an OBD-II answer before the screen shows dashes. Our choice: 3 missed reads.
@@ -41,3 +40,8 @@
 #define CFG_MPG_MAX 150.0f
 #define CFG_TANK_MIN_GAL 2.0f
 #define CFG_TANK_MAX_GAL 60.0f
+
+// Accepted low range thresholds in a cmd "thr", miles. Same as MIN_THRESHOLD_MI and
+// MAX_THRESHOLD_MI in cloud/functions/shared/device_messages.py, which sends them.
+#define CMD_THR_MIN_MI 5
+#define CMD_THR_MAX_MI 500

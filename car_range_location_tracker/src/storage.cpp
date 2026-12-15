@@ -8,6 +8,8 @@
 #define QUEUE_PATH "/queue.txt"
 // Latest cfg as "mpg tank" (E5)
 #define CFG_PATH "/cfg.txt"
+// Owner settings from cmd messages as "armed threshold" (E7, E8)
+#define OWNER_PATH "/owner.txt"
 // Bytes. 12 h of 200-byte messages every 10 s is 864,000 (E10). The partition has 1,441,792
 // (default.csv), so this leaves room for the error log.
 #define QUEUE_MAX_BYTES 1200000
@@ -153,6 +155,37 @@ bool cfgLoad(CfgData& cfg) {
         String line = file.readStringUntil('\n');
         file.close();
         loaded = sscanf(line.c_str(), "%f %f", &cfg.mpg, &cfg.tank) == 2;
+    }
+    xSemaphoreGive(queueLock);
+    return loaded;
+}
+
+bool ownerSave(const OwnerSettings& settings) {
+    if (!queueReady) {
+        return false;
+    }
+    xSemaphoreTake(queueLock, portMAX_DELAY);
+    File file = LittleFS.open(OWNER_PATH, FILE_WRITE);
+    bool saved = file && file.printf("%d %.1f\n", settings.armed ? 1 : 0,
+                                     settings.lowRangeMi) > 0;
+    file.close();
+    xSemaphoreGive(queueLock);
+    return saved;
+}
+
+bool ownerLoad(OwnerSettings& settings) {
+    if (!queueReady) {
+        return false;
+    }
+    xSemaphoreTake(queueLock, portMAX_DELAY);
+    bool loaded = false;
+    if (LittleFS.exists(OWNER_PATH)) {
+        File file = LittleFS.open(OWNER_PATH, FILE_READ);
+        String line = file.readStringUntil('\n');
+        file.close();
+        int armed = 0;
+        loaded = sscanf(line.c_str(), "%d %f", &armed, &settings.lowRangeMi) == 2;
+        settings.armed = armed != 0;
     }
     xSemaphoreGive(queueLock);
     return loaded;
