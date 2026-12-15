@@ -8,7 +8,6 @@ Created:     2026-12-15
 Revision:    0.1, 2026-12-15, first tests
 """
 
-import base64
 import json
 import re
 from datetime import datetime, timedelta
@@ -25,24 +24,24 @@ NOW = datetime(2026, 12, 15, 18, 0, 0)
 STATUS_H = Path(__file__).resolve().parents[3] / "car_range_location_tracker" / "include" / "status.h"
 
 
-def principal(user_id="u-123", roles=("anonymous", "authenticated"), **extra):
-    data = {"identityProvider": "aad", "userId": user_id, "userDetails": "evan@example.com",
-            "userRoles": list(roles), **extra}
-    return base64.b64encode(json.dumps(data).encode()).decode()
+def signed_in(user_id="u-123", provider="aad"):
+    """The headers App Service authentication adds for a signed-in user."""
+    return {"X-MS-CLIENT-PRINCIPAL-ID": user_id, "X-MS-CLIENT-PRINCIPAL-NAME": "evan@example.com",
+            "X-MS-CLIENT-PRINCIPAL-IDP": provider}
 
 
 # ---- sign-in ----
 
 def test_principal_parsed():
-    p = al.parse_principal(principal())
-    assert (p.user_id, p.name, p.provider) == ("u-123", "evan@example.com", "aad")
+    p = al.parse_principal(signed_in())
+    assert (p.user_id, p.name, p.provider) == ("aad:u-123", "evan@example.com", "aad")
 
 
-@pytest.mark.parametrize("header", [None, "", "not base64!", base64.b64encode(b"[1]").decode(),
-                                    principal(roles=("anonymous",)), principal(user_id="")])
-def test_not_signed_in(header):
+@pytest.mark.parametrize("headers", [{}, signed_in(user_id=""), signed_in(provider=""),
+                                     {"X-MS-CLIENT-PRINCIPAL-NAME": "evan@example.com"}])
+def test_not_signed_in(headers):
     with pytest.raises(al.ApiError) as e:
-        al.parse_principal(header)
+        al.parse_principal(headers)
     assert e.value.status == 401
 
 
@@ -178,13 +177,14 @@ class FakeConn:
 
 
 def call(monkeypatch, handler, method="GET", url="/api/x", route=None, body=None,
-         header=True, **cursor_kw):
+         header=True, content_type="application/json", **cursor_kw):
     cursor = FakeCursor(**cursor_kw)
     conn = FakeConn(cursor)
     monkeypatch.setattr(db, "connect", lambda: conn)
     monkeypatch.setattr(api.device_messages, "send", lambda device_id, payload: True)
     req = func.HttpRequest(method=method, url=url, route_params=route or {},
-                           headers={al.PRINCIPAL_HEADER: principal()} if header else {},
+                           headers={**(signed_in() if header else {}),
+                                    "Content-Type": content_type},
                            body=json.dumps(body).encode() if body is not None else b"")
     resp = handler(req)
     return resp.status_code, json.loads(resp.get_body()), cursor, conn
@@ -236,3 +236,39 @@ def test_arm_needs_a_bool(monkeypatch):
     status, _, _, _ = call(monkeypatch, api.api_arm, method="POST",
                            route={"device_id": "C82E18ACA46C"}, body={"armed": "yes"})
     assert status == 400
+
+
+def test_other_sites_cannot_post(monkeypatch):
+    # A form or script on another site can only send these types without asking first (CSRF)
+    status, _, cursor, _ = call(monkeypatch, api.api_arm, method="POST", content_type="text/plain",
+                                route={"device_id": "C82E18ACA46C"}, body={"armed": False})
+    assert status == 400 and not any(s.startswith("UPDATE") for s in cursor.ran)
+
+
+# ---- the dashboard's page files ----
+
+def get_page(monkeypatch, tmp_path, path):
+    for name, _ in al.PAGE_FILES.values():
+        (tmp_path / name).write_text(f"this is {name}")
+    (tmp_path / "secret.txt").write_text("no")
+    monkeypatch.setattr(api, "SITE_DIR", tmp_path)
+    return api.page(func.HttpRequest(method="GET", url="/", route_params={"path": path}, body=b""))
+
+
+@pytest.mark.parametrize("path,name", [("", "index.html"), (None, "index.html"),
+                                       ("account.js", "account.js"), ("route.js", "route.js")])
+def test_page_files(monkeypatch, tmp_path, path, name):
+    resp = get_page(monkeypatch, tmp_path, path)
+    assert resp.status_code == 200 and resp.get_body().decode() == f"this is {name}"
+
+
+@pytest.mark.parametrize("path", ["secret.txt", "../api.py", "host.json", "api/nothing"])
+def test_no_other_files(monkeypatch, tmp_path, path):
+    assert get_page(monkeypatch, tmp_path, path).status_code == 404
+
+
+def test_page_files_exist_and_are_published():
+    root = Path(__file__).resolve().parents[3]
+    script = (root / "cloud" / "functions" / "publish.ps1").read_text()
+    for name, _ in al.PAGE_FILES.values():
+        assert (root / "dashboard" / name).exists() and f'"{name}"' in script

@@ -4,7 +4,8 @@
 |---|---|---|
 | `ingest` | IoT Hub messages (built-in endpoint, consumer group `$Default`) | Checks each device message against the MS2 message dictionary and stores it in Azure SQL by type |
 | `trips` | Timer, every 2 minutes | Turns finished drives into rows in `trips`, refits the range model, sends the device its predicted MPG, flags low range, sends phone alerts |
-| `api_*` | HTTP, `/api/...`, through Azure Static Web Apps | The dashboard API: account, device linking, settings, arm/disarm, live messages, trips, alerts, device health (`api.py`) |
+| `page` | HTTP, `/` | Serves the dashboard's files (`dashboard/`, copied in by `publish.ps1`) |
+| `api_*` | HTTP, `/api/...` | The dashboard API: account, device linking, settings, arm/disarm, live messages, trips, alerts, device health (`api.py`) |
 
 What `ingest` does with each message type:
 
@@ -68,11 +69,18 @@ logged and never sent back to the page.
 
 ### Dashboard API (`api.py`, E9, E11, E15)
 
-The dashboard is served by **Azure Static Web Apps**, which does the sign-in (Microsoft
-accounts) and forwards `/api/*` to this Function App with the signed-in user in the
-`x-ms-client-principal` header ([Microsoft docs](https://learn.microsoft.com/en-us/azure/static-web-apps/user-information)).
-Every route checks that header, and every device route checks that the user owns the device;
-another user's device answers 404, the same as an unknown one.
+This Function App serves the dashboard and its API at one address. **App Service
+authentication** (Azure's built-in sign-in, Microsoft accounts) sits in front of both and
+passes the signed-in user in `x-ms-client-principal-*` headers, which callers cannot set
+themselves ([Microsoft docs](https://learn.microsoft.com/en-us/azure/app-service/configure-authentication-user-identities)).
+Every API route checks those headers, and every device route checks that the user owns the
+device; another user's device answers 404, the same as an unknown one.
+
+**Without that sign-in in front, anyone could forge the headers.** So the page and the API are
+off unless the app setting `DASHBOARD_API` is `on`. Never turn sign-in off while it is on.
+
+(The plan of 2026-12-14 was Azure Static Web Apps. The subscription's policy refuses all five
+regions it runs in, so this replaced it on 2026-12-15. It also saves about $9/month.)
 
 | Route | What |
 |---|---|
@@ -118,7 +126,10 @@ password is stored anywhere.
    storage connection string is from the Function App's storage account > Access keys.
    `IOTHUB_SERVICE` is IoT Hub > Security settings > Shared access policies > **service** >
    Primary connection string (the service policy can only send to devices and read feedback,
-   not register devices). Never commit `local.settings.json`.
+   not register devices). Its `HostName` must be the hub's **service** host,
+   `car-range-tracking-cloud.service.azure-devices.net`; Azure hands out the `.device.` one,
+   which refuses `cfg` and `cmd` ("Connection in an unexpected error state" in the logs).
+   Never commit `local.settings.json`.
 
 ## Run on the laptop
 
@@ -153,8 +164,9 @@ dashboard reading the hub); readers sharing a consumer group take messages from 
 
 ## Deploy to Azure
 
-1. Function App: Python 3.11, Linux, region **Denmark East** (same as the SQL server), resource
-   group `CSCE438`.
+1. Function App `ghost-riders-func`: Python 3.11, Linux **Consumption** plan, region **West US**
+   (Denmark East, where the SQL server is, has no Linux Consumption or Flex Consumption),
+   resource group `CSCE438`, with Application Insights for the logs.
 2. Function App > Settings > Identity: turn on the **system-assigned** managed identity.
 3. In the database's Query editor (as the Entra admin), let that identity read and write:
    ```sql
@@ -166,19 +178,19 @@ dashboard reading the hub); readers sharing a consumer group take messages from 
 5. Function App > Settings > Environment variables: add `IOTHUB_EVENTS`,
    `IOTHUB_EVENTHUB_NAME`, `IOTHUB_SERVICE`, `SQL_SERVER`, `SQL_DATABASE` (same values as
    local, no `SQL_ODBC_DRIVER`: Azure has driver 18; `NTFY_SERVER` only to use another server).
-6. Publish from `cloud\functions`: `func azure functionapp publish <function-app-name>`.
-7. **Dashboard** (Static Web Apps, decided 2026-12-14):
-   1. Create a Static Web App, plan **Standard** (linking an existing Function App needs it,
-      about $9/month), source **Other** (no GitHub Actions needed).
-   2. Static Web App > APIs: **Link** the Function App. This also turns on the Function App's
-      authentication as "Azure Static Web Apps (Linked)", so only the static web app can call
-      it. After linking, check the API is not open to everyone: opening
-      `https://<function-app-name>.azurewebsites.net/api/me` directly must fail (401 or 403).
-   3. Deploy `dashboard/` (it includes `staticwebapp.config.json`, which requires sign-in on
-      every page and route):
-      ```powershell
-      npm install -g @azure/static-web-apps-cli
-      swa deploy .\dashboard --env production --deployment-token <Static Web App > Overview > Manage deployment token>
-      ```
-   4. Open the site, sign in with a Microsoft account, enter the board's ID under **Link your
-      device**, then pick the vehicle and turn on phone alerts in **Settings**.
+6. **Sign-in:** Function App > Settings > Authentication > Add identity provider > **Microsoft**.
+   Create a new app registration, single tenant (University of Nebraska accounts), **Require
+   authentication**, unauthenticated requests: **HTTP 302 redirect**.
+7. Only then add two more environment variables: `DASHBOARD_API` = `on` and
+   `AzureWebJobsDisableHomepage` = `true` (so `/` shows the dashboard, not Azure's page).
+8. Publish, from the repo root. The script copies `dashboard/` in first, so run it after any
+   change to the dashboard too:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File cloud\functions\publish.ps1
+   ```
+9. Check that a forged sign-in is refused. This must print 302 or 401, never 200:
+   ```powershell
+   curl.exe -s -o NUL -w "%{http_code}" -H "X-MS-CLIENT-PRINCIPAL-ID: x" -H "X-MS-CLIENT-PRINCIPAL-IDP: aad" https://ghost-riders-func.azurewebsites.net/api/me
+   ```
+10. Open https://ghost-riders-func.azurewebsites.net, sign in, enter the board's ID under **Link
+    your device**, then turn on phone alerts in **Settings**.

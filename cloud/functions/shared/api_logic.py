@@ -3,33 +3,41 @@ File:        api_logic.py
 Module:      cloud / dashboard API
 Description: The dashboard API's checks, SQL and JSON shapes (MS2 E9, E11, E15, plan E3), with
              no Azure or database calls, so they are unit-tested on the laptop; api.py runs them.
-             Sign-in is done by Azure Static Web Apps (team decision, 2026-12-14): it proxies
-             /api/* to this Function App and adds the signed-in user in the
-             x-ms-client-principal header (base64 JSON). Browsers cannot forge it: Static Web
-             Apps drops any copy a client sends, and linking the Function App limits it to
-             requests from the static web app. Source: Microsoft, "Accessing user information
-             in Azure Static Web Apps".
+             Sign-in is done by App Service authentication, the login Azure runs in front of
+             this Function App. It adds the signed-in user in x-ms-client-principal-* headers,
+             which callers cannot set themselves while it is on. Source: Microsoft, "Work with
+             user identities in Azure App Service authentication".
              Every device route checks that the signed-in user owns the device (E9).
 Author(s):   Evan Sipple
 Created:     2026-12-15
 Revision:    0.1, 2026-12-15, first version
+             0.2, 2026-12-15, App Service sign-in instead of Static Web Apps (not available
+             in the subscription's regions); page files
 """
 
-import base64
-import binascii
-import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from shared import device_messages as dm
 from shared import notify
 from shared.ingest import Statement
 
-# Header Static Web Apps adds with the signed-in user. Source: Microsoft, "Accessing user
-# information in Azure Static Web Apps" (x-ms-client-principal).
-PRINCIPAL_HEADER = "x-ms-client-principal"
+# Headers App Service authentication adds for a signed-in user. Source: Microsoft, "Work with
+# user identities in Azure App Service authentication".
+USER_ID_HEADER = "x-ms-client-principal-id"
+USER_NAME_HEADER = "x-ms-client-principal-name"
+PROVIDER_HEADER = "x-ms-client-principal-idp"
+
+# The dashboard's files the site serves, with their types. A fixed list, so no request can
+# read any other file of the app. "" is the home page.
+PAGE_FILES = {
+    "": ("index.html", "text/html"),
+    "index.html": ("index.html", "text/html"),
+    "account.js": ("account.js", "text/javascript"),
+    "route.js": ("route.js", "text/javascript"),
+}
 
 # Device IDs: 12 hex digits of the ESP32 MAC (E11), or the simulator's sim-0001.
 DEVICE_ID_PATTERN = re.compile(r"^([0-9A-F]{12}|sim-[0-9]{4})$")
@@ -82,34 +90,26 @@ class ApiError(Exception):
 
 @dataclass(frozen=True)
 class Principal:
-    """The signed-in user, from Static Web Apps."""
+    """The signed-in user, from App Service authentication."""
 
     user_id: str  # stable per user and provider; stored as users.auth_id
     name: str  # e.g. the email address
     provider: str  # e.g. "aad" or "github"
 
 
-def parse_principal(header: Optional[str]) -> Principal:
+def parse_principal(headers: Mapping[str, str]) -> Principal:
     """
-    parse_principal: Reads the signed-in user from the x-ms-client-principal header.
-    header:  the header's value (base64 JSON), or None if absent
-    returns: Principal
-    raises:  ApiError 401 if the header is missing or unusable (not signed in)
+    parse_principal: Reads the signed-in user from App Service authentication's headers.
+    headers: the request's headers (names in any case)
+    returns: Principal; user_id is "<provider>:<id>", so IDs of two providers cannot clash
+    raises:  ApiError 401 if the headers are missing (not signed in)
     """
-    if not header:
+    low = {k.lower(): v for k, v in headers.items()}
+    user_id, provider = low.get(USER_ID_HEADER), low.get(PROVIDER_HEADER)
+    if not user_id or not provider:
         raise ApiError(401, "Sign in first")
-    try:
-        data = json.loads(base64.b64decode(header))
-    except (binascii.Error, ValueError, UnicodeDecodeError):
-        raise ApiError(401, "Sign in first")
-    if not isinstance(data, dict):
-        raise ApiError(401, "Sign in first")
-    user_id = data.get("userId")
-    roles = data.get("userRoles") or []
-    if not user_id or not isinstance(roles, list) or "authenticated" not in roles:
-        raise ApiError(401, "Sign in first")
-    return Principal(user_id=str(user_id)[:128], name=str(data.get("userDetails") or "")[:254],
-                     provider=str(data.get("identityProvider") or ""))
+    return Principal(user_id=f"{provider}:{user_id}"[:128],
+                     name=(low.get(USER_NAME_HEADER) or "")[:254], provider=provider)
 
 
 def check_device_id(device_id: Any) -> str:

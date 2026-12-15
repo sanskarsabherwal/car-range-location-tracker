@@ -1,7 +1,7 @@
 /*
 File:        account.js
 Module:      dashboard
-Description: Account features of the dashboard when it is served by Azure Static Web Apps with
+Description: Account features of the dashboard when it is served by the Function App with
              the dashboard API (cloud/functions/api.py), MS2 E9, E11, E15, plan G:
                - who is signed in, and Sign out
                - link the device by the ID on the in-car screen (E11)

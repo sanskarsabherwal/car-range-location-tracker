@@ -32,8 +32,9 @@ CREATE TABLE dbo.vehicles (
     CONSTRAINT uq_vehicles UNIQUE ([year], make, model, [trim])
 );
 
-/* Dashboard accounts (E9). Passwords are never stored: Azure Static Web Apps handles
-   sign-in (decided 2026-12-14) and gives a stable userId per user, stored as auth_id. The
+/* Dashboard accounts (E9). Passwords are never stored: App Service
+   authentication handles sign-in and gives a stable ID per user, stored as auth_id
+   ("<provider>:<id>"). The
    API adds the row on first sign-in. */
 CREATE TABLE dbo.users (
     user_id     INT IDENTITY(1, 1) NOT NULL CONSTRAINT pk_users PRIMARY KEY,
