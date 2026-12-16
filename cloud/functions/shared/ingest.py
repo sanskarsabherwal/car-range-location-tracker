@@ -8,6 +8,7 @@ Description: Checks one device message from IoT Hub against the MS2 message dict
 Author(s):   Evan Sipple
 Created:     2026-12-03
 Revision:    0.1, 2026-12-03, tel/park/theft/err/hb parsing and SQL
+             0.2, 2026-12-16, low-range alert while driving, from each tel's rng (E8)
 """
 
 import json
@@ -229,6 +230,25 @@ def store_statements(m: Message) -> list:
             key + (m.get("lat"), m.get("lon"), m.get("fa"), m.get("spd"), m.get("rpm"),
                    m.get("fuel"), m.get("maf"), m.get("rng")) + key,
             "insert telemetry"))
+        # Low range while driving (E8): alerts as soon as a tel's range is under the owner's
+        # threshold, instead of waiting for the trip to end. One per drive: skipped if the
+        # device already has a low-range alert since its last park or stored trip end.
+        # function_app.py sends the phone alert after this insert.
+        if m.get("rng") is not None:
+            statements.append(Statement(
+                "INSERT INTO dbo.alerts (device_id, alert_type, ts, lat, lon)"
+                " SELECT d.device_id, 'low_range', ?, ?, ? FROM dbo.devices AS d"
+                " WHERE d.device_id = ? AND ? < d.low_range_thr_mi"
+                " AND NOT EXISTS (SELECT 1 FROM dbo.alerts AS a"
+                " WHERE a.device_id = ? AND a.alert_type = 'low_range'"
+                " AND a.ts > COALESCE((SELECT MAX(b.drive_start) FROM ("
+                " SELECT MAX(p.ts) AS drive_start FROM dbo.parks AS p"
+                " WHERE p.device_id = ? AND p.ts < ?"
+                " UNION ALL SELECT MAX(t.end_ts) FROM dbo.trips AS t"
+                " WHERE t.device_id = ? AND t.end_ts < ?) AS b), '1900-01-01'));",
+                (m.ts, m.get("lat"), m.get("lon"), m.device_id, m.get("rng"), m.device_id,
+                 m.device_id, m.ts, m.device_id, m.ts),
+                "insert low-range alert"))
     elif m.t == "park":
         # The trips timer Function (function_app.py) ends the trip at this park on its next run.
         statements.append(Statement(

@@ -54,3 +54,18 @@
 #define PARK_NO_DATA_MS (5UL * 60UL * 1000UL)
 // ms between heartbeats while parked (E12)
 #define HEARTBEAT_PERIOD_MS (15UL * 60UL * 1000UL)
+
+// Deep sleep while parked (E12). The board only sleeps once the car has answered over CAN, so
+// it stays awake on the bench.
+// ms awake after any start before sleeping. Gives the engine time to start after a CAN wake
+// from unlocking the door. Same as PARK_DELAY_MS.
+#define SLEEP_AWAKE_MIN_MS 60000UL
+// ms after the last send to wait for cmd and cfg from IoT Hub before sleeping. Our choice;
+// check on the bench that a waiting cmd arrives in this time.
+#define SLEEP_LISTEN_MS 10000UL
+// ms awake while parked before sleeping even with messages unsent (no signal). They stay in
+// flash for the next wake. Same as MODEM_WATCHDOG_MS.
+#define SLEEP_AWAKE_MAX_MS (5UL * 60UL * 1000UL)
+// ms CAN RX must stay idle before sleeping, or the board would wake right away. Our choice:
+// a running car sends many frames per second.
+#define SLEEP_CAN_QUIET_MS 500UL

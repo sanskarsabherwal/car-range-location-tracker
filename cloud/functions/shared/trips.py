@@ -11,6 +11,7 @@ Description: Turns a device's stored telemetry into trips (MS2 E4, plan E2): spl
 Author(s):   Evan Sipple
 Created:     2026-12-14
 Revision:    0.1, 2026-12-14, first version
+             0.2, 2026-12-16, no trip-end low-range alert if one was sent during the drive
 """
 
 import math
@@ -391,11 +392,13 @@ def set_prediction_sql(device_id: str, mpg: float) -> Statement:
 
 
 def low_range_alert_sql(device_id: str, trip_id: int, s: TripSummary) -> Statement:
-    """Inserts the trip's low-range alert unless it already has one (one per trip, E8)."""
+    """Inserts the trip's low-range alert unless it already has one (one per trip, E8),
+    including one ingest sent during the drive (no trip_id yet, ts inside the trip)."""
     return Statement(
         "INSERT INTO dbo.alerts (device_id, trip_id, alert_type, ts, lat, lon)"
         " SELECT ?, ?, 'low_range', ?, ?, ?"
-        " WHERE NOT EXISTS (SELECT 1 FROM dbo.alerts WHERE trip_id = ?"
-        " AND alert_type = 'low_range');",
-        (device_id, trip_id, s.end_ts, _decimal(s.end_lat, 6), _decimal(s.end_lon, 6), trip_id),
+        " WHERE NOT EXISTS (SELECT 1 FROM dbo.alerts WHERE alert_type = 'low_range'"
+        " AND (trip_id = ? OR (device_id = ? AND trip_id IS NULL AND ts BETWEEN ? AND ?)));",
+        (device_id, trip_id, s.end_ts, _decimal(s.end_lat, 6), _decimal(s.end_lon, 6), trip_id,
+         device_id, s.start_ts, s.end_ts),
         "insert low-range alert")

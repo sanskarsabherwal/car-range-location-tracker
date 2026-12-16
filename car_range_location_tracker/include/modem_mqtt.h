@@ -38,6 +38,9 @@ int modemSignalQuality();
 // Power cycles the modem and reconnects (E14). Can take minutes.
 void modemRestart();
 
+// Closes the connection and turns the modem off before deep sleep (E12)
+void modemPowerOff();
+
 // Logs back in if disconnected, rejoining the network if needed. False if still offline.
 bool mqttReconnect();
 

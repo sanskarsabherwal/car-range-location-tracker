@@ -179,6 +179,22 @@ def test_theft_needs_device_armed():
     assert "armed = 1" in statements[0].sql
 
 
+def test_tel_with_rng_checks_low_range():
+    statements = store_statements(parse(tel(rng=40.0)))
+    assert len(statements) == 3
+    alert = statements[1]
+    assert alert.purpose == "insert low-range alert"
+    assert "'low_range'" in alert.sql and "low_range_thr_mi" in alert.sql
+    assert "NOT EXISTS" in alert.sql  # one per drive, and safe to run twice (E8, E10)
+    assert 40.0 in alert.params
+    assert all(placeholders_match(s) for s in statements)
+
+
+def test_tel_without_rng_has_no_low_range_check():
+    statements = store_statements(parse(tel()))
+    assert all(s.purpose != "insert low-range alert" for s in statements)
+
+
 def test_latest_state_never_goes_back_in_time():
     s = latest_state_statement(parse(tel()))
     assert "last_seen <= ?" in s.sql

@@ -16,11 +16,13 @@
 #define CAN_TX_PIN 33
 
 // Screen pins (2.8" ILI9341), in the names TFT_eSPI expects. SPI uses the board's 18/19/23;
-// 21/22 are free since we use no I2C.
+// 22 is free since we use no I2C. CS is on 5, the ESP32's default SPI chip select, to match
+// the board's wiring. 5 is a strapping pin, but the screen's CS is an input and doesn't drive
+// it at boot.
 #define TFT_SCLK 18  // SPI clock -> screen SCK
 #define TFT_MOSI 23  // SPI out -> screen SDI
 #define TFT_MISO 19  // screen SDO -> SPI in
-#define TFT_CS 21    // screen chip select, LOW = listening
+#define TFT_CS 5     // screen chip select, LOW = listening
 #define TFT_DC 22    // LOW = command, HIGH = pixel data
 #define TFT_RST -1   // RESET is tied to 3.3 V, not a GPIO (PJRC guide)
 // TODO(sanskar): power screen VCC and LED (through 100 ohm) from the BabyBuck's 5 V in the car.

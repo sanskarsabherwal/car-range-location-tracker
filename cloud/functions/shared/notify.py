@@ -12,6 +12,7 @@ Description: Owner phone alerts for theft (MS2 E7: push within 60 s) and low ran
 Author(s):   Evan Sipple
 Created:     2026-12-15
 Revision:    0.1, 2026-12-15, first version
+             0.2, 2026-12-16, low-range text fits alerts sent during a drive too
 """
 
 import logging
@@ -102,8 +103,8 @@ def build(alert: PendingAlert) -> Notification:
             priority=PRIORITY_THEFT, tags="rotating_light", click=click)
     return Notification(
         title="Low range",
-        message=f"Estimated range is below your {alert.threshold_mi} mi threshold after the"
-                f" trip that ended at {when}. Plan to refuel.",
+        message=f"Estimated range dropped below your {alert.threshold_mi} mi threshold at"
+                f" {when}. Plan to refuel.",
         priority=PRIORITY_LOW_RANGE, tags="fuelpump", click=click)
 
 

@@ -51,7 +51,10 @@ enum ErrorCode {
     // cmd from the cloud (E8, E9)
     ERR_CMD_INVALID = 72,      // unknown command or threshold out of range, ignored
     ERR_CMD_SAVE = 73,         // used but not saved to flash
+
+    // power (E12)
+    ERR_SLEEP_SETUP = 80,      // a sleep wake source couldn't be set
 };
 
 // One more than the largest code, for tables indexed by code
-#define ERR_CODE_LIMIT 74
+#define ERR_CODE_LIMIT 81

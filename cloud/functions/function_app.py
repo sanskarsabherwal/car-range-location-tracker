@@ -15,6 +15,7 @@ Created:     2026-12-03
 Revision:    0.1, 2026-12-03, ingest function
              0.2, 2026-12-14, trips function
              0.3, 2026-12-15, phone alerts, cfg to the device, dashboard API
+             0.4, 2026-12-16, low-range alert pushed while driving (E8)
 """
 
 import logging
@@ -88,8 +89,9 @@ def ingest(events: List[func.EventHubEvent]) -> None:
     try:
         cursor = conn.cursor()
         known_devices = set()
-        # Devices with a new theft alert in this batch, to push right away (E7: <= 60 s)
-        theft_devices = set()
+        # Devices with a new theft or low-range alert in this batch, to push right away
+        # (E7: <= 60 s; E8 while driving)
+        alert_devices = set()
 
         for event in events:
             device_id = (event.iothub_metadata or {}).get(DEVICE_ID_PROPERTY)
@@ -118,17 +120,19 @@ def ingest(events: List[func.EventHubEvent]) -> None:
                         logging.info("Theft message %s seq %d not stored: device disarmed or "
                                      "alert already stored", msg.device_id, msg.seq)
                     else:
-                        theft_devices.add(msg.device_id)
+                        alert_devices.add(msg.device_id)
+                elif statement.purpose == "insert low-range alert" and cursor.rowcount > 0:
+                    alert_devices.add(msg.device_id)
             conn.commit()
             stored += 1
 
         # After the rows are committed. A failed push must not fail the batch (that would
         # store it again for nothing): the trips timer retries it within 2 minutes.
-        for device_id in theft_devices:
+        for device_id in alert_devices:
             try:
                 send_pending(*_db_functions(conn, cursor), now.replace(tzinfo=None), device_id)
             except Exception:
-                logging.exception("Theft alert push failed for device %s", device_id)
+                logging.exception("Alert push failed for device %s", device_id)
     finally:
         conn.close()
 

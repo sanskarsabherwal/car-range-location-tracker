@@ -14,6 +14,7 @@
 #include "debug_menu.h"
 #include "display.h"
 #include "drive_state.h"
+#include "power.h"
 #include "config.h"
 
 // ms between tel messages (E1)
@@ -44,12 +45,13 @@ String deviceId;
 String topic;
 unsigned long lastSendMs = 0;
 
-// Next tel sequence number (E10). Restarts at 0 on boot; the cloud uses seq plus ts for repeats.
-uint32_t telSeq = 0;
+// Next tel sequence number (E10). Kept in RTC memory so it keeps counting through deep sleep;
+// restarts at 0 when plugged in. The cloud uses seq plus ts for repeats.
+RTC_DATA_ATTR uint32_t telSeq = 0;
 // Next err sequence number, kept separate so tel numbers have no gaps
-uint32_t errSeq = 0;
+RTC_DATA_ATTR uint32_t errSeq = 0;
 // Next park, theft or hb sequence number, also separate
-static uint32_t eventSeq = 0;
+static RTC_DATA_ATTR uint32_t eventSeq = 0;
 unsigned long lastObdMs = 0;
 
 // OBD-II readings since the last tel. loop() only.
@@ -70,6 +72,21 @@ static double tripGallons = 0;
 
 // Driving or parked, and what's been reported. loop() only.
 static DriveState drive = {};
+
+// The car has answered over CAN since it was plugged in. Kept through deep sleep. The board
+// only sleeps once this is true, so it stays awake on the bench.
+static RTC_DATA_ATTR bool carSeen = false;
+// Woke from deep sleep, so the armed setting may be out of date: the next start sends one
+// theft message whatever the setting, and the cloud's own armed flag decides whether the
+// owner is told (ingest in function_app.py). loop() only.
+static bool reportNextStart = false;
+// When the car last parked, or startup. For SLEEP_AWAKE_MAX_MS. loop() only.
+static unsigned long parkedSinceMs = 0;
+// loop() sets it once parked and done; the comms task then turns the modem off and sleeps
+static volatile bool sleepWanted = false;
+// When the comms task finished logging in at startup, so loop() knows when listening started
+static volatile bool commsReady = false;
+static volatile unsigned long commsReadyMs = 0;
 
 // A theft alert waiting to go out ahead of the flash queue, so it isn't stuck behind hours of
 // tel (E7 allows 10 s). loop() fills it and the comms task sends it.
@@ -141,6 +158,14 @@ static bool urgentPeek(String& message) {
     return waiting;
 }
 
+// True if a theft alert is waiting to go out
+static bool urgentIsWaiting() {
+    taskENTER_CRITICAL(&urgentMux);
+    bool waiting = urgentWaiting;
+    taskEXIT_CRITICAL(&urgentMux);
+    return waiting;
+}
+
 // Clears the message urgentPeek() returned, once it's sent
 static void urgentMarkSent() {
     taskENTER_CRITICAL(&urgentMux);
@@ -161,6 +186,8 @@ void commsTask(void* unused) {
     modemSyncClock();
     modemSetCloudHandler(onCloudMessage);
     modemConnectMQTT(deviceId.c_str());
+    commsReadyMs = millis();
+    commsReady = true;
 
     // Only watched from here on, since joining the network above can take minutes
     watchdogWatchThisTask();
@@ -174,6 +201,13 @@ void commsTask(void* unused) {
     while (true) {
         watchdogFeed();
         commsAliveMs = millis();
+
+        // Parked and done (E12). The modem is turned off here since this task owns it.
+        if (sleepWanted) {
+            watchdogPause();
+            modemPowerOff();
+            powerSleep();
+        }
 
         // Not watched: on a dropped connection, closing TLS can outlast the watchdog (car test,
         // Dec 15). A call that never returns is still caught by COMMS_HANG_RESTART_MS.
@@ -371,6 +405,7 @@ static void readObd() {
         }
     }
     haveObd = true;
+    carSeen = true;
     lastObdOkMs = now;
     driveReading(drive, now, reading.rpm, reading.spdMph);
 
@@ -475,7 +510,7 @@ static void sendDriveEvents() {
     unsigned long now = millis();
     String message;
 
-    if (driveTheftDue(drive, now, ownerNow().armed)) {
+    if (driveTheftDue(drive, now, ownerNow().armed || reportNextStart)) {
         EventData data = {};
         fillEvent(data);
         data.spd = lastObd.spdMph;
@@ -484,7 +519,8 @@ static void sendDriveEvents() {
         if (buildTheft(deviceId.c_str(), data, message) &&
             (urgentAdd(message) || queueAdd(message))) {
             driveTheftSent(drive);
-            Serial.println("Started or moved while armed: sending a theft alert");
+            reportNextStart = false;
+            Serial.println("Started or moved while armed or after sleep: sending a theft alert");
         }
     }
 
@@ -498,12 +534,15 @@ static void sendDriveEvents() {
         }
         // Even if it wasn't saved: the cloud also ends a trip after 5 min without tel
         driveParkSent(drive, now);
+        reportNextStart = false;
+        parkedSinceMs = now;
         tripMiles = 0;
         tripGallons = 0;
         Serial.println("Parked");
     }
 
-    if (driveHeartbeatDue(drive, now)) {
+    // After a sleep wake GPS starts cold, so wait for a fix like park does (E2)
+    if (driveHeartbeatDue(drive, now) && (fixIsFresh() || now >= PARK_FIX_WAIT_MS)) {
         EventData data = {};
         fillEvent(data);
         if (buildHb(deviceId.c_str(), data, message)) {
@@ -527,9 +566,42 @@ static void saveErrors() {
     }
 }
 
+// True once parked, everything is sent and the cloud had time to send cmd and cfg (E12).
+// Checks the CAN bus last, which takes SLEEP_CAN_QUIET_MS.
+static bool readyToSleep() {
+    unsigned long now = millis();
+    if (!carSeen || drive.driving || now < SLEEP_AWAKE_MIN_MS) {
+        return false;
+    }
+    // The car still answering means the ignition is on
+    if (haveObd && now - lastObdOkMs < CAR_DATA_STALE_MS) {
+        return false;
+    }
+    bool sent = queueCount() == 0 && !urgentIsWaiting() && !driveHeartbeatDue(drive, now);
+    // Read the shared values before millis() so the difference can't wrap
+    unsigned long listenFromMs = everSent ? lastSentMs : commsReadyMs;
+    bool listened = commsReady && millis() - listenFromMs >= SLEEP_LISTEN_MS;
+    // No signal: give up, the queue waits in flash for the next wake
+    bool gaveUp = now - parkedSinceMs >= SLEEP_AWAKE_MAX_MS;
+    if (!(sent && listened) && !gaveUp) {
+        return false;
+    }
+    return canBusQuiet(SLEEP_CAN_QUIET_MS);
+}
+
 void setup() {
     Serial.begin(115200);
     delay(3000);
+
+    WakeReason wake = powerWakeReason();
+    if (wake == WAKE_TIMER) {
+        // Makes the hb due now (E12)
+        drive.lastQuietMs = millis() - HEARTBEAT_PERIOD_MS;
+        Serial.println("Woke for a heartbeat");
+    } else if (wake == WAKE_CAN) {
+        Serial.println("Woke on CAN traffic");
+    }
+    reportNextStart = wake != WAKE_POWER_ON;
 
     raw_deviceId = WiFi.macAddress();
     raw_deviceId.replace(":", "");
@@ -608,6 +680,10 @@ void loop() {
             sendDriveEvents();
         }
         updateScreen();
+        if (!sleepWanted && readyToSleep()) {
+            Serial.println("Parked and everything sent: turning the modem off to sleep");
+            sleepWanted = true;
+        }
     }
 
     // One tel every 10 s, saved even while offline (E1, E10). The cloud drops messages

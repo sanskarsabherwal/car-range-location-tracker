@@ -245,14 +245,19 @@ void modemPowerOn() {
     }
 }
 
-// Powers the modem off and on and turns GPS back on. Like unplugging it, which fixed a stuck
-// modem on Dec 3.
-static void modemPowerCycle() {
-    Serial.println("Restarting modem...");
+// Turns the modem off (TinyGSM sends AT+CPOWD=1). Logged if it doesn't confirm.
+static void turnModemOff() {
     if (!modem.poweroff()) {
         logError("modem_mqtt", "modem did not confirm power off", ERR_MODEM_POWER_OFF, "unknown",
                  "");
     }
+}
+
+// Powers the modem off and on and turns GPS back on. Like unplugging it, which fixed a stuck
+// modem on Dec 3.
+static void modemPowerCycle() {
+    Serial.println("Restarting modem...");
+    turnModemOff();
     delay(MODEM_OFF_WAIT_MS);
     modemPowerOn();
     gpsOn();
@@ -452,6 +457,13 @@ void modemRestart() {
     failedLogins = 0;
     modemConnectNetwork();
     mqttLogin();
+}
+
+void modemPowerOff() {
+    // Same as modemRestart(): close TLS while the modem can still answer
+    tls.stop();
+    turnModemOff();
+    dataConnected = false;
 }
 
 bool mqttReconnect() {

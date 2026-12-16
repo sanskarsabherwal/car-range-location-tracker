@@ -302,6 +302,18 @@ bool obdRead(ObdReading* out) {
     return true;
 }
 
+bool canBusQuiet(uint32_t quietMs) {
+    // Watches the pin itself: the TJA1051 drives RXD LOW for every dominant bit (datasheet
+    // Table 4), and the CAN driver only counts frames it accepted
+    unsigned long startMs = millis();
+    while (millis() - startMs < quietMs) {
+        if (digitalRead(CAN_RX_PIN) == LOW) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool obdEverAnswered() {
     return everAnswered;
 }

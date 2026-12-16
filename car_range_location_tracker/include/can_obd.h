@@ -30,6 +30,9 @@ bool obdRead(ObdReading* out);
 // True once the car has answered since startup
 bool obdEverAnswered();
 
+// True if no CAN frame was seen for quietMs. Blocks that long; loop() only.
+bool canBusQuiet(uint32_t quietMs);
+
 // True once we know whether the car supports fuel level
 bool obdFuelChecked();
 
