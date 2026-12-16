@@ -9,10 +9,12 @@ enum ErrorCode {
     ERR_CAN_START = 2,         // CAN driver start failed
     ERR_CAN_BUS_OFF = 3,       // bus off: wiring, transceiver power or bitrate
     ERR_CAN_PAUSED = 4,        // bus off over and over, CAN paused
+    ERR_CAN_NO_REPLY = 5,      // car stopped answering while moving (E15 CAN timeout)
 
     // gps
     ERR_GPS_ANTENNA = 10,      // modem wouldn't power the GPS antenna
     ERR_GPS_ENABLE = 11,       // modem wouldn't turn GPS on
+    ERR_GPS_NO_FIX = 12,       // no GPS fix for GPS_NO_FIX_LOG_MS (E15)
 
     // modem_mqtt
     ERR_MODEM_POWER_OFF = 20,  // modem didn't confirm power off
@@ -28,6 +30,7 @@ enum ErrorCode {
     // storage
     ERR_STORAGE_MOUNT = 40,    // flash queue couldn't start
     ERR_QUEUE_SAVE = 41,       // message not saved: queue full or write failed
+    ERR_USAGE_SAVE = 42,       // monthly data count not saved (E13)
 
     // watchdog, and why the board last restarted (E14)
     ERR_WDT_INIT = 50,         // task watchdog couldn't be set up

@@ -54,6 +54,9 @@ RTC_DATA_ATTR uint32_t errSeq = 0;
 static RTC_DATA_ATTR uint32_t eventSeq = 0;
 unsigned long lastObdMs = 0;
 
+// A no-reply while moving was already logged, so it's logged once per loss (E15). loop() only.
+static bool canSilenceLogged = false;
+
 // OBD-II readings since the last tel. loop() only.
 static float spdSum = 0;
 static float mafSum = 0;
@@ -194,6 +197,9 @@ void commsTask(void* unused) {
 
     String message;
     unsigned long lastGpsMs = 0;
+    // For the no-fix fault (E15), logged once per loss of fix
+    unsigned long lastFixOrStartMs = millis();
+    bool noFixLogged = false;
     unsigned long lastClockTryMs = millis();
     unsigned long lastReconnectMs = millis();
     // Last good publish or modem restart, for the modem watchdog
@@ -283,6 +289,8 @@ void commsTask(void* unused) {
                 fixLon = lon;
                 fixMs = millis();
                 xSemaphoreGive(fixLock);
+                lastFixOrStartMs = millis();
+                noFixLogged = false;
                 // A float holds about 7 digits, good to a few meters
                 Serial.print("GPS: ");
                 Serial.print(lat, 6);
@@ -292,6 +300,10 @@ void commsTask(void* unused) {
                 String raw = gpsRaw();
                 Serial.print("GPS: no fix, raw: ");
                 Serial.println(raw.length() > 0 ? raw : String("(modem did not answer)"));
+                if (!noFixLogged && millis() - lastFixOrStartMs >= GPS_NO_FIX_LOG_MS) {
+                    logError("gps", "no GPS fix for 10 min", ERR_GPS_NO_FIX, "no fix", raw);
+                    noFixLogged = true;
+                }
             }
         }
         // Lets loop() run
@@ -392,8 +404,17 @@ static void onCloudMessage(const char* payload, unsigned int length) {
 static void readObd() {
     ObdReading reading;
     if (!obdRead(&reading)) {
+        // Silence after stopping is the ignition going off; silence while moving is a CAN
+        // fault (E15)
+        bool moving = haveObd && lastObd.spdMph > THEFT_MIN_SPEED_MPH;
+        if (moving && !canSilenceLogged && millis() - lastObdOkMs >= CAR_DATA_STALE_MS) {
+            logError("can", "car stopped answering while moving", ERR_CAN_NO_REPLY,
+                     "no OBD-II reply", "last speed " + String(lastObd.spdMph, 0) + " mph");
+            canSilenceLogged = true;
+        }
         return;
     }
+    canSilenceLogged = false;
     unsigned long now = millis();
     if (haveObd) {
         float stepS = (now - lastObdOkMs) / 1000.0f;
@@ -456,6 +477,10 @@ static void updateScreen() {
 static void saveNextTel() {
     TelData data;
     if (!fillCarData(data)) {
+        return;
+    }
+    // Past the monthly cap only tel stops; park, theft, hb and err still go out (E13)
+    if (modemDataCapReached()) {
         return;
     }
     // Only numbered when sent, so the cloud sees no gaps while the car is off

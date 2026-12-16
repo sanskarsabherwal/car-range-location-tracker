@@ -8,6 +8,8 @@
 #include "error_log.h"
 #include "gps.h"
 #include "messages.h"
+#include "storage.h"
+#include "config.h"
 #include "secrets.h"
 
 #include <StreamDebugger.h>
@@ -151,6 +153,13 @@ static String mqttUsername;
 static bool dataConnected = false;
 static int failedLogins = 0;
 
+// Estimated data use this UTC month (E13). commsTask only, except capReached.
+static int usageMonth = -1;         // UTC year x 12 + month; -1 until known
+static uint32_t usageBytes = 0;
+static uint32_t unsavedBytes = 0;   // counted since the last save to flash
+static bool usageLoaded = false;
+static volatile bool capReached = false;
+
 // Names the failure if the modem traffic shows it, otherwise "unknown"
 static const char* findReason(const String& log) {
     int send = log.lastIndexOf("+CIPSEND=");
@@ -200,6 +209,64 @@ static void logFailure(const char* what, ErrorCode code, const String& extra = "
                     log;
     logError("modem_mqtt", what, code, reason, detail);
     traffic.clear();
+}
+
+// UTC year x 12 + month now, or -1 if the clock isn't set
+static int monthNow() {
+    time_t now = time(nullptr);
+    if (now < (time_t)MIN_VALID_UTC) {
+        return -1;
+    }
+    struct tm utc;
+    gmtime_r(&now, &utc);
+    return (utc.tm_year + 1900) * 12 + utc.tm_mon;
+}
+
+// Saves the data counter to flash if anything was counted since the last save
+static void saveUsage() {
+    if (usageMonth < 0 || unsavedBytes == 0) {
+        return;
+    }
+    if (usageSave(usageMonth, usageBytes)) {
+        unsavedBytes = 0;
+    } else {
+        logError("modem_mqtt", "data use not saved", ERR_USAGE_SAVE, "flash write failed", "");
+    }
+}
+
+// Adds bytes sent to this month's total and updates the cap (E13)
+static void countData(uint32_t bytes) {
+    if (!usageLoaded) {
+        usageLoaded = true;
+        int savedMonth = -1;
+        uint32_t savedBytes = 0;
+        if (usageLoad(savedMonth, savedBytes)) {
+            usageMonth = savedMonth;
+            usageBytes = savedBytes;
+        }
+    }
+    int month = monthNow();
+    if (month >= 0 && month != usageMonth) {
+        // A new month starts from 0. Bytes counted before the clock was set stay in it.
+        if (usageMonth >= 0) {
+            usageBytes = 0;
+        }
+        usageMonth = month;
+    }
+    usageBytes += bytes;
+    unsavedBytes += bytes;
+    bool reached = usageBytes >= DATA_CAP_BYTES;
+    if (reached && !capReached) {
+        Serial.println("Monthly data cap reached: tel stops until next month (E13)");
+    }
+    capReached = reached;
+    if (unsavedBytes >= DATA_SAVE_EVERY_BYTES) {
+        saveUsage();
+    }
+}
+
+bool modemDataCapReached() {
+    return capReached;
 }
 
 // Sends "AT" up to 10 times. True if the modem says OK (same as LilyGO's ATdebug example).
@@ -397,6 +464,7 @@ static bool mqttLogin() {
     if (mqtt.connect(mqttDeviceId.c_str(), mqttUsername.c_str(), SAS_TOKEN)) {
         Serial.println("Connected to Azure IoT Hub");
         failedLogins = 0;
+        countData(DATA_BYTES_PER_LOGIN);
         // Each login starts a clean session, so subscribe every time
         if (!mqtt.subscribe(cloudTopic.c_str(), CLOUD_SUBSCRIBE_QOS)) {
             logError("modem_mqtt", "subscribe to cloud messages failed", ERR_MQTT_SUBSCRIBE,
@@ -460,6 +528,8 @@ void modemRestart() {
 }
 
 void modemPowerOff() {
+    // RAM is lost in deep sleep, so keep the data count (E13)
+    saveUsage();
     // Same as modemRestart(): close TLS while the modem can still answer
     tls.stop();
     turnModemOff();
@@ -489,6 +559,7 @@ bool mqttPublish(const char* topic, const char* payload) {
     if (mqtt.publish(topic, payload)) {
         Serial.print("Sent: ");
         Serial.println(payload);
+        countData(DATA_BYTES_PER_MESSAGE);
         // Only keep traffic since the last good send
         traffic.clear();
         return true;

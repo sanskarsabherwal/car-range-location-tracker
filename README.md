@@ -13,7 +13,7 @@ It reads the car's data over CAN and its own GPS position, then sends both over 
 Azure. In the cloud, a model learns the driver's real fuel economy, and the owner sees everything on
 a web dashboard. The test vehicle is a 2008 Honda Fit.
 
-This README covers the project as of December 15, 2026 (Milestone 4). The design, test plan and full
+This README covers the project as of December 16, 2026 (Milestone 4). The design, test plan and full
 results are in the final paper.
 
 ## Contents
@@ -34,7 +34,7 @@ Car OBD-II port (12 V, CAN 500 kbit/s, 29-bit IDs)
      |
 OBD-II to DE9 cable -> DE9 breakout -> Adafruit CAN Pal + SparkFun BabyBuck (5 V)
      |
-LilyGO T-SIM7000G (ESP32 + SIM7000G LTE-M modem with GPS) -> 2.8" screen
+LilyGO T-SIM7000G (ESP32 + SIM7000G LTE-M modem with GPS)
      |  MQTT over TLS (the ESP32 does TLS), 1GLOBAL SIM on LTE-M
 Azure IoT Hub -> Azure Functions -> Azure SQL -> range model
      |                                   |
@@ -56,14 +56,14 @@ Azure IoT Hub -> Azure Functions -> Azure SQL -> range model
 | GPS position and clock | E1, E16 | Works |
 | LTE-M + MQTT/TLS to IoT Hub | E1 | Works on the bench and in the car |
 | Range on the device, from `cfg` | E5 | Works; `cfg` is saved in flash |
-| Screen | E6 | Range, fuel, trip MPG and alert icon written; touch not wired yet |
+| Screen | E6 | Not used in this version. The screen stayed white in testing |
 | Theft alert | E7 | Firmware and cloud written; not yet tested in the car |
-| Low-range alert and threshold `cmd` | E8 | Threshold from the dashboard works end to end |
+| Low-range alert and threshold `cmd` | E8 | Threshold from the dashboard works end to end. Phone alert while driving and at trip end written; not yet tested in the car |
 | Commands only from IoT Hub | E9 | Arm, disarm and threshold reach the device from the dashboard |
 | Flash queue, oldest first | E10 | Works |
 | Device ID = MAC | E11 | Works |
-| Parked sleep and heartbeat | E12 | `hb` every 15 min written; deep sleep not done |
-| 25 MB monthly data cap | E13 | Not done |
+| Parked sleep and heartbeat | E12 | Deep sleep written: the modem is powered off, and the board wakes every 15 min for `hb` or on CAN traffic. Parked current not measured |
+| 25 MB monthly data cap | E13 | Written (counts 500 bytes per message and 6 KB per login); the stop has not been tested |
 | Task watchdog, modem watchdog, reset reason | E14 | Works |
 | Error log uploaded as `err` | E15 | Works |
 | Cloud ingest, trips, range model, alerts | E4, E5, E7, E8 | Deployed |
@@ -90,21 +90,26 @@ All the results below are from our own bench runs and the first in-car test on D
 - **CAN wiring.** On our DE9 breakout, labels 1 and 5 are swapped compared with the cable's pin table, so the wiring now follows the breakout.
 - **CAN IDs.** The Fit uses 29-bit OBD IDs, not 11-bit, so the firmware now sends 29-bit requests.
 - **Air flow.** The Fit has a MAP sensor instead of MAF, so air flow is now estimated from MAP.
-- **New firmware.** Added GPS, the screen, `park`, `theft`, `hb` and `err` messages, `cfg` and `cmd` handling, task and modem watchdogs, and a 30 s login retry while the device is disconnected.
+- **New firmware.** Added GPS, `park`, `theft`, `hb` and `err` messages, `cfg` and `cmd` handling, task and modem watchdogs, and a 30 s login retry while the device is disconnected.
 - **Cloud.** Finished ingest, trips, the range model refit, phone alerts through ntfy, and the dashboard API.
 - **Dashboard hosting.** The dashboard is served from the Function App behind App Service sign-in, because the subscription's policy blocks Static Web Apps in every region it runs in. The Streamlit pre-demo page was dropped.
 - **Model training.** The model trains inside the trips Function instead of Azure ML, because Azure ML has no free tier.
+- **Screen dropped.** The ILI9341 screen stayed white and never answered over SPI, so it is not used. Range, fuel and alerts are on the dashboard and phone alerts instead.
+- **Low-range alert while driving.** The cloud now also sends a phone alert as soon as range drops below the threshold during a drive, not only at the end of the trip.
+- **Deep sleep (E12).** When parked, the modem is powered off and the ESP32 deep sleeps. It wakes every 15 min for `hb`, or when CAN traffic starts.
+- **Data cap (E13).** Non-critical `tel` uploads stop once the monthly count reaches 25 MB.
+- **More error codes (E15).** Added codes for no CAN reply while moving (5), no GPS fix for 10 min (12) and a failed data-use save (42).
 
 ## 5. Known issues
 
-- **Parked battery drain.** Deep sleep (E12) is not done, so the board stays on when parked. Unplug it when you leave the car.
+- **Parked current not measured.** Deep sleep is written, but the 10 mA average (E12) has not been measured.
 - **Messages can still be lost.** Messages are published at MQTT QoS 0. If the link dies right after a publish looks successful, that message is lost.
-- **No data cap.** The 25 MB monthly cap (E13) is not done.
+- **Data use is estimated.** The 25 MB cap counts a fixed 500 bytes per message and 6 KB per login, not the modem's real byte count.
 - **SAS token renewal.** The device's token expires and has to be replaced by hand.
-- **Slow arming when parked.** Wake on CAN is not designed. Once sleep exists, arming could take up to 15 min to reach a parked device.
+- **Slow arming when parked.** A sleeping device only checks for commands when it wakes, so arming can take up to 15 min to reach it.
 - **GPS delays.** GPS and LTE share the modem's radio, so fixes can be slow while the modem is sending.
 - **Estimated fuel use.** Air flow is estimated from MAP with an assumed volumetric efficiency of 0.85. It has not been checked against pump fill-ups.
-- **Touch not wired.** The touch screen's T_CS pin is not wired yet.
+- **Screen not working.** The screen stayed white and never answered over SPI, even after moving its CS pin and slowing the SPI clock. It is not used in this version.
 
 ## 6. Repository layout
 

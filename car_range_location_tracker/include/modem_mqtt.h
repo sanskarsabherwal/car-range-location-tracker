@@ -44,5 +44,8 @@ void modemPowerOff();
 // Logs back in if disconnected, rejoining the network if needed. False if still offline.
 bool mqttReconnect();
 
+// True once this month's estimated data use reaches DATA_CAP_BYTES (E13). Any task.
+bool modemDataCapReached();
+
 // Publishes to topic, logging back in if needed. False if it should be retried.
 bool mqttPublish(const char* topic, const char* payload);

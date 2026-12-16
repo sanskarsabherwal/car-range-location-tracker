@@ -37,3 +37,9 @@ bool ownerSave(const OwnerSettings& settings);
 
 // Reads the saved owner settings. False if none were ever saved.
 bool ownerLoad(OwnerSettings& settings);
+
+// Saves this month's data use (E13). month: UTC year x 12 + month. False if not saved.
+bool usageSave(int month, uint32_t bytes);
+
+// Reads the saved data use. False if none was ever saved.
+bool usageLoad(int& month, uint32_t& bytes);

@@ -69,3 +69,19 @@
 // ms CAN RX must stay idle before sleeping, or the board would wake right away. Our choice:
 // a running car sends many frames per second.
 #define SLEEP_CAN_QUIET_MS 500UL
+
+// ms without a GPS fix before it's logged as a fault (E15). Over the 5.6 min cold start
+// measured for MS3, so a normal cold start isn't logged.
+#define GPS_NO_FIX_LOG_MS (10UL * 60UL * 1000UL)
+
+// Monthly data cap (E13): past this, tel stops; park, theft, hb and err still go out
+#define DATA_CAP_BYTES 25000000UL
+// Network bytes counted per published message: payload plus MQTT, TCP and TLS overhead. Same
+// 500 bytes the paper's data estimate assumes (Section 3.3). An estimate: the modem library
+// doesn't report real usage.
+#define DATA_BYTES_PER_MESSAGE 500UL
+// Network bytes counted per IoT Hub login (TLS handshake), same 6 KB as Section 3.3
+#define DATA_BYTES_PER_LOGIN 6000UL
+// Bytes counted between saves to flash, so the counter isn't written every 10 s. Up to this
+// much can go uncounted after a crash.
+#define DATA_SAVE_EVERY_BYTES 50000UL

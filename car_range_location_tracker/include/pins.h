@@ -25,5 +25,4 @@
 #define TFT_CS 5     // screen chip select, LOW = listening
 #define TFT_DC 22    // LOW = command, HIGH = pixel data
 #define TFT_RST -1   // RESET is tied to 3.3 V, not a GPIO (PJRC guide)
-// TODO(sanskar): power screen VCC and LED (through 100 ohm) from the BabyBuck's 5 V in the car.
-// TODO(sanskar): touch (T_CLK/T_DIN/T_DO share SCK/MOSI/MISO; T_CS needs a free GPIO).
+// The screen stayed white in testing and is not used in this version (paper, Section 11).

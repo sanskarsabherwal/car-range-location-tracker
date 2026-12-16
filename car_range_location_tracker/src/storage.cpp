@@ -10,6 +10,8 @@
 #define CFG_PATH "/cfg.txt"
 // Owner settings from cmd messages as "armed threshold" (E7, E8)
 #define OWNER_PATH "/owner.txt"
+// Estimated data use this month (E13): "<UTC year x 12 + month> <bytes>"
+#define USAGE_PATH "/usage.txt"
 // Bytes. 12 h of 200-byte messages every 10 s is 864,000 (E10), leaving room in the
 // 1,441,792-byte partition for the error log.
 #define QUEUE_MAX_BYTES 1200000
@@ -186,6 +188,36 @@ bool ownerLoad(OwnerSettings& settings) {
         int armed = 0;
         loaded = sscanf(line.c_str(), "%d %f", &armed, &settings.lowRangeMi) == 2;
         settings.armed = armed != 0;
+    }
+    xSemaphoreGive(queueLock);
+    return loaded;
+}
+
+bool usageSave(int month, uint32_t bytes) {
+    if (!queueReady) {
+        return false;
+    }
+    xSemaphoreTake(queueLock, portMAX_DELAY);
+    File file = LittleFS.open(USAGE_PATH, FILE_WRITE);
+    bool saved = file && file.printf("%d %lu\n", month, (unsigned long)bytes) > 0;
+    file.close();
+    xSemaphoreGive(queueLock);
+    return saved;
+}
+
+bool usageLoad(int& month, uint32_t& bytes) {
+    if (!queueReady) {
+        return false;
+    }
+    xSemaphoreTake(queueLock, portMAX_DELAY);
+    bool loaded = false;
+    if (LittleFS.exists(USAGE_PATH)) {
+        File file = LittleFS.open(USAGE_PATH, FILE_READ);
+        String line = file.readStringUntil('\n');
+        file.close();
+        unsigned long saved = 0;
+        loaded = sscanf(line.c_str(), "%d %lu", &month, &saved) == 2;
+        bytes = (uint32_t)saved;
     }
     xSemaphoreGive(queueLock);
     return loaded;

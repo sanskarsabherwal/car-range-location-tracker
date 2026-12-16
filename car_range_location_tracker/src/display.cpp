@@ -57,7 +57,6 @@ static void drawAlert(bool show) {
 
 void displayBegin(const char* deviceId) {
     // Chip select HIGH before any SPI use, so the screen doesn't listen by accident
-    // TODO(sanskar): also set the touch CS HIGH here once touch is wired.
     pinMode(TFT_CS, OUTPUT);
     digitalWrite(TFT_CS, HIGH);
 
