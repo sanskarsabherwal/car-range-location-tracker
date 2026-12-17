@@ -34,7 +34,8 @@ TEL_PERIOD_S = 10.0
 IDLE_SPEED_MPH = 1.0
 
 # Average speeds of EPA's city (FTP-75) and highway (HWFET) tests, mph, the ends of the blend.
-# TODO(Evan): confirm both values on epa.gov and cite in docs/.
+# Source: DieselNet, dieselnet.com/standards/cycles/ftp75.php and .../hwfet.php (speed traces
+# from EPA's "Dynamometer Drive Schedules" page).
 EPA_CITY_CYCLE_SPEED_MPH = 21.2
 EPA_HWY_CYCLE_SPEED_MPH = 48.3
 
@@ -42,8 +43,8 @@ EPA_HWY_CYCLE_SPEED_MPH = 48.3
 # fuel economy, a 55% city / 45% highway harmonic weighting (fueleconomy.gov).
 EPA_COMBINED_CITY_SHARE = 0.55
 
-# Number of recent trips averaged to guess the next trip's features.
-# TODO(Evan): team decision (plan F); recent averages are the proposed default.
+# Number of recent trips averaged to guess the next trip's features. Team choice: 5, the same
+# number of trips the EPA blend covers.
 NEXT_TRIP_WINDOW = 5
 
 
@@ -53,7 +54,7 @@ class TripFeatures:
 
     avg_speed_mph: float  # time-weighted mean vehicle speed, mph
     idle_s: float  # time with rpm > 0 and speed below IDLE_SPEED_MPH, s
-    length_s: float  # trip duration, s (TODO(Evan): confirm duration vs miles with team)
+    length_s: float  # trip duration, s
 
     def as_row(self) -> list:
         """Feature vector in the fixed column order the model uses."""
@@ -127,7 +128,6 @@ def epa_blend_mpg(avg_speed_mph: Optional[float], epa_city: float, epa_hwy: floa
 
     City share is 1 at or below the city-cycle speed, 0 at or above the
     highway-cycle speed, and linear in between.
-    TODO(Evan): formula is a team decision (plan F1); document it in docs/.
     """
     if epa_city <= 0 or epa_hwy <= 0:
         raise ValueError("EPA ratings must be positive")

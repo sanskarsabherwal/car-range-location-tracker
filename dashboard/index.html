@@ -448,7 +448,7 @@ Revision:    0.1, 2026-12-03, first version
 // Seconds between tel messages while driving. Source: MS2 E1 / §9.5.
 const TEL_PERIOD_S = 10;
 
-// Fuel tank of the 2008 Fit, US gal. Source: cloud/sql/seed_vehicles.sql (TODO there to confirm).
+// Fuel tank of the 2008 Fit, US gal. Source: Honda's owner's manual (cloud/sql/seed_vehicles.sql).
 const TANK_GAL = 10.8;
 
 // EPA ratings of the 2008 Fit, 5-speed automatic, MPG. Source: FuelEconomy.gov ID 24920.
@@ -521,6 +521,7 @@ let carMarker = null;
 map.on("zoomstart", () => map.getContainer().classList.add("zooming"));
 map.on("zoomend", () => setTimeout(() => map.getContainer().classList.remove("zooming"), 100));
 
+/** The car marker, its arrow turned to headingDeg; grey when stale. */
 function carIcon(headingDeg, stale) {
     return L.divIcon({
         className: "car-marker",
@@ -531,6 +532,7 @@ function carIcon(headingDeg, stale) {
     });
 }
 
+/** A round map pin of class kind with one letter in it. */
 function pinIcon(kind, letter) {
     return L.divIcon({
         className: "",
@@ -618,6 +620,7 @@ function deviceMessages() {
         .sort((a, b) => a.ts - b.ts || a.seq - b.seq);
 }
 
+/** Rebuilds the device picker from the devices seen so far. */
 function refreshDevices() {
     const ids = [...new Set([...store.values()].map(m => m.id))].sort();
     const sel = document.getElementById("device");
@@ -644,7 +647,7 @@ function gallonsIn(mafGps) {
 
 /** Initial compass bearing from a to b, degrees clockwise from north. */
 function bearing(a, b) {
-    const toRad = d => d * Math.PI / 180;
+    const toRad = d => d * Math.PI / 180;  // degrees to radians
     const y = Math.sin(toRad(b[1] - a[1])) * Math.cos(toRad(b[0]));
     const x = Math.cos(toRad(a[0])) * Math.sin(toRad(b[0])) -
               Math.sin(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.cos(toRad(b[1] - a[1]));
@@ -809,9 +812,11 @@ function render() {
     renderStatus(msgs);
 }
 
+/** Fills the speed, RPM, fuel, MPG and range readouts from the newest messages. */
 function renderReadouts(msgs, posMsg) {
     const tels = msgs.filter(m => m.t === "tel");
     const tel = tels[tels.length - 1];
+    // Sets one readout's value and its small unit label
     const set = (id, text, unit) => {
         document.getElementById(id).innerHTML = `${text}${unit ? `<small>${unit}</small>` : ""}`;
     };
@@ -872,6 +877,7 @@ function showTripFacts(facts) {
     el.innerHTML = (facts || []).map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join("");
 }
 
+/** Fills the trip table from the messages. */
 function renderTrips(msgs) {
     const trips = splitTrips(msgs);
     const picked = trips.find(t => t.startTs === selectedTripTs);
@@ -924,6 +930,7 @@ document.getElementById("tripBody").addEventListener("click", e => {
     }
 });
 
+/** Shows the 12 newest messages, newest first. */
 function renderLog(msgs) {
     const rows = msgs.slice(-12).reverse().map(m => `<tr>
         <td>${fmtClock(m.ts)}</td>
@@ -936,6 +943,7 @@ function renderLog(msgs) {
     document.getElementById("logBody").innerHTML = rows.join("");
 }
 
+/** Sets the Live, Parked or "last seen" status from the newest message. */
 function renderStatus(msgs) {
     const dot = document.getElementById("statusDot");
     const text = document.getElementById("statusText");
@@ -964,10 +972,12 @@ function fmtTime(ts) {
     return new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+/** Unix seconds as a local clock time. */
 function fmtClock(ts) {
     return new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+/** A number of seconds as a short age, like "45 s". */
 function fmtAge(s) {
     s = Math.max(0, Math.round(s));
     if (s < 60) { return `${s} s`; }
@@ -979,11 +989,12 @@ function fmtAge(s) {
 /** Trip length as "m:ss" under an hour, else "h:mm". */
 function fmtDuration(s) {
     s = Math.max(0, Math.round(s));
-    const pad = n => String(n).padStart(2, "0");
+    const pad = n => String(n).padStart(2, "0");  // two digits
     if (s < 3600) { return `${Math.floor(s / 60)}:${pad(s % 60)}`; }
     return `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)} h`;
 }
 
+/** s with HTML's special characters escaped, safe to put in innerHTML. */
 function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
@@ -1122,6 +1133,7 @@ const demo = {
     timer: null,
 };
 
+/** Adds the demo drive's next message; parks at the end. */
 function demoStep() {
     if (demo.index === 0) {
         // A later trip starts after the last one's park, even when the replay ran faster
@@ -1163,6 +1175,7 @@ function demoStep() {
     document.getElementById("demoProgress").value = demo.index / FAKE_DRIVE.length;
 }
 
+/** Plays the demo drive at the chosen speed. */
 function demoPlay() {
     const speed = Number(document.getElementById("demoSpeed").value);
     demoPause();
@@ -1174,12 +1187,14 @@ function demoPlay() {
     }
 }
 
+/** Pauses the demo drive. */
 function demoPause() {
     clearInterval(demo.timer);
     demo.timer = null;
     document.getElementById("demoPlay").textContent = demo.index > 0 ? "Resume" : "Play";
 }
 
+/** Removes the demo drive's messages and starts it over. */
 function demoReset() {
     demoPause();
     for (const [k, m] of store) {
@@ -1249,6 +1264,7 @@ document.getElementById("clearAll").addEventListener("click", () => {
 
 const live = { timer: null };
 
+/** Fetches the Live URL once and adds any new messages. */
 async function livePoll() {
     const url = document.getElementById("liveUrl").value.trim();
     const note = document.getElementById("liveNote");

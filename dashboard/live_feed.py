@@ -43,6 +43,7 @@ class Feed:
     """The newest messages. Messages arrive on one thread and the page reads on another."""
 
     def __init__(self):
+        """An empty feed."""
         self.lock = threading.Lock()
         self.messages = []
         self.seen = set()
@@ -70,6 +71,7 @@ def make_handler(feed: Feed) -> type:
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            """Serves /messages as JSON, the page's own files, and 404 for anything else."""
             path = self.path.split("?")[0]
             if path == "/messages":
                 body, kind = feed.as_json(), "application/json"
@@ -87,6 +89,7 @@ def make_handler(feed: Feed) -> type:
             self.wfile.write(body)
 
         def log_message(self, *args):
+            """Turns off the per-request log."""
             pass  # one line per poll would hide the messages
 
     return Handler
@@ -96,6 +99,7 @@ def receive(client: EventHubConsumerClient, feed: Feed) -> None:
     """Adds every new message to the feed. Runs until the program stops."""
 
     def on_event(context, event):
+        """Checks one hub message and adds it to the feed; skips bad ones."""
         try:
             msg = json.loads(event.body_as_str())
             if not isinstance(msg, dict):
@@ -111,6 +115,7 @@ def receive(client: EventHubConsumerClient, feed: Feed) -> None:
             print(f"Skipped a message: {err}", flush=True)
 
     def on_error(context, err):
+        """Prints an IoT Hub error."""
         print(f"IoT Hub error: {err}", flush=True)
 
     client.receive(on_event=on_event, on_error=on_error, starting_position="@latest")

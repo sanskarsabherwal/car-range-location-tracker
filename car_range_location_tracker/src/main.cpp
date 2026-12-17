@@ -614,6 +614,7 @@ static bool readyToSleep() {
     return canBusQuiet(SLEEP_CAN_QUIET_MS);
 }
 
+// Arduino calls this once at power-up: starts every module and the comms task.
 void setup() {
     Serial.begin(115200);
     delay(3000);
@@ -675,6 +676,7 @@ void setup() {
     watchdogWatchThisTask();
 }
 
+// Arduino calls this over and over: one pass reads the car and saves messages.
 void loop() {
     watchdogFeed();
 

@@ -70,10 +70,12 @@ async function apiCall(method, path, body) {
     return data;
 }
 
+/** Shows or hides the element with this id. */
 function show(id, on) {
     document.getElementById(id).hidden = !on;
 }
 
+/** Sets a note's text, red if isError. An empty text hides the note. */
 function setNote(id, text, isError) {
     const el = document.getElementById(id);
     el.textContent = text;
@@ -170,7 +172,8 @@ async function cloudPoll() {
     }
     const since = cloud.lastTs !== null ? `?since=${cloud.lastTs}` : "";
     try {
-        const { messages } = await apiCall("GET", `devices/${encodeURIComponent(dev.device_id)}/messages${since}`);
+        const { messages } = await apiCall("GET",
+            `devices/${encodeURIComponent(dev.device_id)}/messages${since}`);
         for (const m of messages) {
             cloud.lastTs = Math.max(cloud.lastTs || 0, m.ts);
         }
@@ -226,9 +229,12 @@ renderTrips = function (msgs) {
         loadTripDetail(picked);
     }
 
+    // Hover text of a trip row: fuel used and the MPG predicted when it started
+    const rowTitle = t => (t.gallons !== null ? `${t.gallons.toFixed(3)} gal` : "no fuel data") +
+        (t.mpg_pred_at_start ? ` · predicted ${t.mpg_pred_at_start.toFixed(1)} MPG` : "");
     document.getElementById("tripBody").innerHTML = trips.map(t => `
         <tr data-start="${t.start}" class="${t.start === selectedTripTs ? "sel" : ""}"
-            title="${t.gallons !== null ? `${t.gallons.toFixed(3)} gal` : "no fuel data"}${t.mpg_pred_at_start ? ` · predicted ${t.mpg_pred_at_start.toFixed(1)} MPG` : ""}">
+            title="${rowTitle(t)}">
             <td>${fmtTime(t.start)}</td>
             <td class="num">${fmtDuration(t.length_s)}</td>
             <td class="num">${t.miles.toFixed(2)}</td>
@@ -240,7 +246,8 @@ renderTrips = function (msgs) {
     document.getElementById("tripNote").textContent = trips.length
         ? `${trips.length} trip${trips.length === 1 ? "" : "s"}` +
           (gallons > 0 ? ` · ${miles.toFixed(1)} mi at ${(miles / gallons).toFixed(1)} MPG` : "") +
-          ". A trip appears a few minutes after the engine is turned off. Click one to show its details and route."
+          ". A trip appears a few minutes after the engine is turned off." +
+          " Click one to show its details and route."
         : "No trips yet. A trip appears a few minutes after the engine is turned off.";
 };
 
@@ -250,7 +257,8 @@ async function loadTripDetail(trip) {
     cloud.tripDetails.set(trip.trip_id, { loading: true });  // so a redraw doesn't ask again
     try {
         cloud.tripDetails.set(trip.trip_id,
-            await apiCall("GET", `devices/${encodeURIComponent(dev.device_id)}/trips/${trip.trip_id}`));
+            await apiCall("GET",
+                `devices/${encodeURIComponent(dev.device_id)}/trips/${trip.trip_id}`));
     } catch (e) {
         cloud.tripDetails.set(trip.trip_id, { error: e.message });
     }
@@ -267,7 +275,9 @@ async function loadTripDetail(trip) {
 
 /** The picked trip's details for showTripFacts(). */
 function tripFacts(t, detail) {
-    const num = (v, digits, unit) => v === null || v === undefined ? "–" : `${v.toFixed(digits)}${unit}`;
+    // A number with its unit, or a dash when the trip has none
+    const num = (v, digits, unit) =>
+        v === null || v === undefined ? "–" : `${v.toFixed(digits)}${unit}`;
     const facts = [
         ["Started", fmtTime(t.start)],
         ["Ended", fmtTime(t.end)],
@@ -307,6 +317,7 @@ function shownCloudDevice() {
     return dev && (!selectedDevice || dev.device_id === selectedDevice) ? dev : null;
 }
 
+/** Puts the device's last known location on the map. */
 function renderLastKnown() {
     if (lastKnownMarker) {
         map.removeLayer(lastKnownMarker);
@@ -321,7 +332,8 @@ function renderLastKnown() {
     lastKnownMarker = L.marker(here, { icon: carIcon(0, true) })
         .bindPopup(`<b>Last known location</b><br>car last heard from ${fmtTime(dev.last_seen)}`)
         .addTo(map);
-    document.getElementById("fPos").textContent = `${dev.last_lat.toFixed(5)}, ${dev.last_lon.toFixed(5)}`;
+    document.getElementById("fPos").textContent =
+        `${dev.last_lat.toFixed(5)}, ${dev.last_lon.toFixed(5)}`;
     if (lastKnownShownFor !== dev.device_id) {
         lastKnownShownFor = dev.device_id;
         map.setView(here, 15);
@@ -374,19 +386,25 @@ function renderDevicePanels() {
 
     // Settings: fill only while the user is not editing them
     if (!document.getElementById("settingsPanel").contains(document.activeElement)) {
-        document.getElementById("setVehicle").value = dev.vehicle ? String(dev.vehicle.vehicle_id) : "";
+        document.getElementById("setVehicle").value =
+            dev.vehicle ? String(dev.vehicle.vehicle_id) : "";
         document.getElementById("setTank").value = dev.tank_gal_manual ?? "";
         document.getElementById("setThr").value = dev.low_range_thr_mi;
-        document.getElementById("setTopic").placeholder = dev.alerts_on ? "on (saved, hidden)" : "off";
+        document.getElementById("setTopic").placeholder =
+            dev.alerts_on ? "on (saved, hidden)" : "off";
     }
 }
 
+/** Fills the setup form's vehicle list. */
 function fillVehicleList() {
     const sel = document.getElementById("setVehicle");
+    // "2008 Honda Fit Auto 5-spd", escaped for the option text
+    const label = v => escapeHtml(`${v.year} ${v.make} ${v.model} ${v.trim}`);
     sel.innerHTML = '<option value="">Choose…</option>' + cloud.vehicles.map(v =>
-        `<option value="${v.vehicle_id}">${escapeHtml(`${v.year} ${v.make} ${v.model} ${v.trim}`)}</option>`).join("");
+        `<option value="${v.vehicle_id}">${label(v)}</option>`).join("");
 }
 
+/** Fills the alerts table. null means the alerts could not be loaded. */
 function renderAlerts(alerts) {
     if (alerts === null) {
         setNote("alertNote", "Could not load alerts.", true);
@@ -401,13 +419,15 @@ function renderAlerts(alerts) {
     setNote("alertNote", alerts.length ? "" : "No alerts.", false);
 }
 
+/** Fills the device health table. null means it could not be loaded. */
 function renderHealth(errors) {
     if (errors === null) {
         setNote("healthNote", "Could not load device health.", true);
         return;
     }
     document.getElementById("healthBody").innerHTML = errors.map(e => `
-        <tr><td>${fmtTime(e.ts)}</td><td>${escapeHtml(e.what)}</td><td>${escapeHtml(e.module)} ${e.code}</td></tr>`).join("");
+        <tr><td>${fmtTime(e.ts)}</td><td>${escapeHtml(e.what)}</td>` +
+        `<td>${escapeHtml(e.module)} ${e.code}</td></tr>`).join("");
     setNote("healthNote", errors.length ? "Problems the device logged, newest first."
                                         : "No problems logged.", false);
 }
@@ -443,11 +463,13 @@ document.getElementById("armBtn").addEventListener("click", async () => {
     const btn = document.getElementById("armBtn");
     btn.disabled = true;
     try {
-        const res = await apiCall("POST", `devices/${encodeURIComponent(dev.device_id)}/arm`, { armed: !dev.armed });
+        const res = await apiCall("POST", `devices/${encodeURIComponent(dev.device_id)}/arm`,
+                                  { armed: !dev.armed });
         dev.armed = res.armed;
         renderDevicePanels();
         setNote("armNote", res.sent_to_device ? ""
-            : "Saved, but the device could not be told yet. It gets the change when it next connects.", !res.sent_to_device);
+            : "Saved, but the device could not be told yet. It gets the change when it next" +
+              " connects.", !res.sent_to_device);
     } catch (e) {
         setNote("armNote", e.message, true);
     } finally {
@@ -487,7 +509,8 @@ document.getElementById("saveSettings").addEventListener("click", async () => {
     }
     setNote("settingsNote", "Saving…", false);
     try {
-        const res = await apiCall("PUT", `devices/${encodeURIComponent(dev.device_id)}/settings`, body);
+        const res = await apiCall("PUT",
+            `devices/${encodeURIComponent(dev.device_id)}/settings`, body);
         const failed = Object.entries(res.sent_to_device).filter(([, ok]) => !ok).map(([k]) => k);
         document.getElementById("setTopic").value = "";
         applyDevices(await loadDevices());

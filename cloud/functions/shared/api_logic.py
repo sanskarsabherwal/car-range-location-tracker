@@ -87,6 +87,7 @@ class ApiError(Exception):
     """A request the API refuses; api.py turns it into an HTTP response."""
 
     def __init__(self, status: int, message: str):
+        """status is the HTTP status to answer with."""
         super().__init__(message)
         self.status = status
         self.message = message
@@ -225,6 +226,7 @@ def vehicles_sql() -> Statement:
 
 
 def vehicle_json(row: Sequence) -> dict:
+    """One vehicles_sql row as JSON."""
     return {"vehicle_id": row[0], "year": row[1], "make": row[2], "model": row[3],
             "trim": row[4], "tank_gal": _num(row[5]), "epa_city": _num(row[6]),
             "epa_hwy": _num(row[7])}
@@ -287,6 +289,7 @@ def parse_settings(body: Any) -> Settings:
 
 
 def vehicle_exists_sql(vehicle_id: int) -> Statement:
+    """Returns one row if the vehicle ID is in the lookup table."""
     return Statement("SELECT 1 FROM dbo.vehicles WHERE vehicle_id = ?;", (vehicle_id,),
                      "vehicle exists")
 
@@ -323,6 +326,7 @@ def cfg_values_sql(device_id: str) -> Statement:
 
 
 def set_armed_sql(device_id: str, armed: bool) -> Statement:
+    """Stores the armed flag the dashboard set (E7, E9)."""
     return Statement("UPDATE dbo.devices SET armed = ? WHERE device_id = ?;",
                      (1 if armed else 0, device_id), "set armed")
 
@@ -336,6 +340,7 @@ def message_window(since: Optional[datetime], now: datetime) -> datetime:
 
 
 def telemetry_rows_sql(device_id: str, start: datetime) -> Statement:
+    """The device's tel rows newer than `start`, oldest first."""
     return Statement(
         f"SELECT TOP {MAX_ROWS} ts, seq, lat, lon, fa, spd, rpm, fuel, maf, rng"
         " FROM dbo.telemetry WHERE device_id = ? AND ts > ? ORDER BY ts, seq;",
@@ -343,6 +348,7 @@ def telemetry_rows_sql(device_id: str, start: datetime) -> Statement:
 
 
 def park_rows_sql(device_id: str, start: datetime) -> Statement:
+    """The device's park rows newer than `start`, oldest first."""
     return Statement(
         f"SELECT TOP {MAX_ROWS} ts, seq, lat, lon, fa, fuel FROM dbo.parks"
         " WHERE device_id = ? AND ts > ? ORDER BY ts, seq;", (device_id, start), "park rows")
@@ -355,12 +361,14 @@ def last_park_sql(device_id: str) -> Statement:
 
 
 def theft_rows_sql(device_id: str, start: datetime) -> Statement:
+    """The device's theft alerts newer than `start`, oldest first."""
     return Statement(
         f"SELECT TOP {MAX_ROWS} alert_id, ts, lat, lon FROM dbo.alerts WHERE device_id = ?"
         " AND alert_type = 'theft' AND ts > ? ORDER BY ts;", (device_id, start), "theft rows")
 
 
 def _drop_none(d: dict) -> dict:
+    """The dict without its None values, so absent fields stay absent."""
     return {k: v for k, v in d.items() if v is not None}
 
 
@@ -389,6 +397,7 @@ def messages_json(device_id: str, tel: Sequence, parks: Sequence, thefts: Sequen
 
 
 def trips_sql(device_id: str) -> Statement:
+    """The device's newest trips, newest first."""
     return Statement(
         f"SELECT TOP {LIST_ROWS} trip_id, start_ts, end_ts, start_lat, start_lon, end_lat,"
         " end_lon, distance_mi, fuel_gal, mpg, avg_speed_mph, idle_s, length_s,"
@@ -397,6 +406,7 @@ def trips_sql(device_id: str) -> Statement:
 
 
 def trip_json(r: Sequence) -> dict:
+    """One trips_sql row as JSON. Times are Unix seconds."""
     return {"trip_id": r[0], "start": unix(r[1]), "end": unix(r[2]),
             "start_lat": _num(r[3]), "start_lon": _num(r[4]), "end_lat": _num(r[5]),
             "end_lon": _num(r[6]), "miles": _num(r[7]), "gallons": _num(r[8]),
@@ -432,22 +442,26 @@ def trip_detail_json(rows: Sequence) -> dict:
 
 
 def alerts_sql(device_id: str) -> Statement:
+    """The device's newest alerts, newest first."""
     return Statement(
         f"SELECT TOP {LIST_ROWS} alert_id, alert_type, ts, lat, lon, trip_id, notified_at"
         " FROM dbo.alerts WHERE device_id = ? ORDER BY ts DESC;", (device_id,), "alerts")
 
 
 def alert_json(r: Sequence) -> dict:
+    """One alerts_sql row as JSON. Times are Unix seconds."""
     return {"alert_id": r[0], "type": r[1], "ts": unix(r[2]), "lat": _num(r[3]),
             "lon": _num(r[4]), "trip_id": r[5], "notified": unix(r[6])}
 
 
 def errors_sql(device_id: str) -> Statement:
+    """The device's newest logged faults, newest first."""
     return Statement(
         f"SELECT TOP {LIST_ROWS} ts, module, code FROM dbo.errors WHERE device_id = ?"
         " ORDER BY ts DESC, seq DESC;", (device_id,), "errors")
 
 
 def error_json(r: Sequence) -> dict:
+    """One errors_sql row as JSON, with the fault's name."""
     return {"ts": unix(r[0]), "module": r[1], "code": r[2],
             "what": ERROR_NAMES.get(r[2], f"Error {r[2]}")}

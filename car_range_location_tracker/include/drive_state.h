@@ -22,12 +22,18 @@ void driveReading(DriveState& state, uint32_t nowMs, uint16_t rpm, float spdMph)
 // True if a theft alert should go out: armed and the engine runs or the car moves (E7).
 // Only once per start; resets after the car was off or disarmed.
 bool driveTheftDue(DriveState& state, uint32_t nowMs, bool armed);
+
+// Records that the theft alert went out, so this start isn't reported again
 void driveTheftSent(DriveState& state);
 
 // True if the park message should go out (E2). fixFresh: the GPS fix is recent.
 bool driveParkDue(const DriveState& state, uint32_t nowMs, bool fixFresh);
+
+// Records that the park message went out and ends the drive
 void driveParkSent(DriveState& state, uint32_t nowMs);
 
 // True if a heartbeat should go out (E12)
 bool driveHeartbeatDue(const DriveState& state, uint32_t nowMs);
+
+// Records that a heartbeat went out, so the next one waits a full period
 void driveHeartbeatSent(DriveState& state, uint32_t nowMs);

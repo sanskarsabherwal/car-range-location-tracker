@@ -354,7 +354,8 @@ def _trip_values(s: TripSummary) -> tuple:
             int(s.features.length_s))
 
 
-def insert_trip_sql(device_id: str, s: TripSummary, mpg_pred_at_start: Optional[float]) -> Statement:
+def insert_trip_sql(device_id: str, s: TripSummary,
+                    mpg_pred_at_start: Optional[float]) -> Statement:
     """Inserts a trip unless one with the same end is stored (uq_trips_end). Returns the new
     trip_id as one row, or no row if it was already stored."""
     return Statement(

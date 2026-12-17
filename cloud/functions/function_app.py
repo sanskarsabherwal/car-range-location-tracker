@@ -44,15 +44,17 @@ def _db_functions(conn, cursor):
     """query, execute and commit functions over one connection, for the shared/*_job.py code.
     execute returns the number of rows changed."""
     def query(statement):
+        """Runs a SELECT and returns its rows."""
         return cursor.execute(statement.sql, statement.params).fetchall()
 
     def execute(statement):
+        """Runs a change and returns how many rows it touched."""
         return cursor.execute(statement.sql, statement.params).rowcount
 
     return query, execute, conn.commit
 
-# Only $Default exists for now, so nothing else can read with it while ingest runs.
-# TODO(Evan): create an "ingest" consumer group and use it.
+# Ingest reads with $Default. dashboard/live_feed.py reads with its own "dashboard" group, so
+# the two never take each other's messages.
 CONSUMER_GROUP = "$Default"
 
 # The device ID IoT Hub authenticated (iothub-connection-device-id in Microsoft's docs; the

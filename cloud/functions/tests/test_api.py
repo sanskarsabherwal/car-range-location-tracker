@@ -21,7 +21,8 @@ from shared import api_logic as al
 from shared import db
 
 NOW = datetime(2026, 12, 15, 18, 0, 0)
-STATUS_H = Path(__file__).resolve().parents[3] / "car_range_location_tracker" / "include" / "status.h"
+STATUS_H = (Path(__file__).resolve().parents[3] / "car_range_location_tracker" / "include"
+            / "status.h")
 
 
 def signed_in(user_id="u-123", provider="aad"):
@@ -112,12 +113,13 @@ def test_messages_in_board_format():
 
 def test_all_sql_params_match():
     p = al.Principal("u", "n", "aad")
-    for st in (al.upsert_user_sql(p), al.owned_device_sql(1, "X"), al.my_devices_sql(1), al.device_sql("X"),
-               al.link_device_sql(1, "X", NOW), al.device_owner_sql("X"), al.vehicles_sql(),
-               al.vehicle_exists_sql(1), al.cfg_values_sql("X"), al.set_armed_sql("X", True),
-               al.telemetry_rows_sql("X", NOW), al.park_rows_sql("X", NOW),
-               al.last_park_sql("X"), al.theft_rows_sql("X", NOW), al.trips_sql("X"), al.trip_rows_sql("X", 9),
-               al.alerts_sql("X"), al.errors_sql("X")):
+    for st in (al.upsert_user_sql(p), al.owned_device_sql(1, "X"), al.my_devices_sql(1),
+               al.device_sql("X"), al.link_device_sql(1, "X", NOW), al.device_owner_sql("X"),
+               al.vehicles_sql(), al.vehicle_exists_sql(1), al.cfg_values_sql("X"),
+               al.set_armed_sql("X", True), al.telemetry_rows_sql("X", NOW),
+               al.park_rows_sql("X", NOW), al.last_park_sql("X"), al.theft_rows_sql("X", NOW),
+               al.trips_sql("X"), al.trip_rows_sql("X", 9), al.alerts_sql("X"),
+               al.errors_sql("X")):
         assert st.sql.count("?") == len(st.params), st.purpose
 
 

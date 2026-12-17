@@ -13,7 +13,7 @@ Conventions:
 - All times are UTC (E16) as DATETIME2(0). The device sends Unix seconds; ingest converts.
 - Device messages (telemetry, parks, errors) use the key (device_id, ts, seq) so replays
   after an outage are dropped as duplicates (E10). ts is in the key in case seq restarts
-  at 0 after a reboot (TODO(Evan): confirm with Sanskar whether seq survives a reset).
+  at 0 after a reboot (it does: the firmware restarts seq at 0 when powered up).
 - Heartbeats (hb, every 10-12 h) have no table: ingest only updates the last_* columns on
   devices, so parked heartbeats never grow the database.
 - Field names and units follow the MS2 message dictionary (§9.5).
@@ -68,8 +68,8 @@ CREATE TABLE dbo.devices (
 );
 
 /* Driving updates, one every 10 s while RPM > 0 (E1). Raw buffer for trip processing (E4);
-   old rows can be deleted after a few days once trips are computed.
-   TODO(Evan): add the cleanup job and pick the retention period. */
+   Rows are kept for now; a cleanup job could delete them a few days after their trip is
+   computed. */
 CREATE TABLE dbo.telemetry (
     device_id    VARCHAR(32)    NOT NULL
         CONSTRAINT fk_telemetry_device REFERENCES dbo.devices (device_id),

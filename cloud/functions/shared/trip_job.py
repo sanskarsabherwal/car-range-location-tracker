@@ -55,6 +55,7 @@ def _float(value) -> Optional[float]:
 
 
 def _settings(query: Query, device_id: str) -> DeviceSettings:
+    """The device's vehicle ratings, tank size, predicted MPG and low range threshold."""
     row = query(tr.device_settings_sql(device_id))[0]
     return DeviceSettings(epa_city=_float(row[0]), epa_hwy=_float(row[1]),
                           tank_gal=_float(row[2]), mpg_pred=_float(row[3]),

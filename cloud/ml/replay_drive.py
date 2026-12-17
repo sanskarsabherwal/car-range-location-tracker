@@ -118,6 +118,7 @@ def send(messages: list) -> int:
     result = {}
 
     def on_connect(client, userdata, flags, reason_code, properties):
+        """Called by paho when the hub answers the login; wakes the waiting code."""
         result["rc"] = reason_code
         connected.set()
 
@@ -150,6 +151,7 @@ def send(messages: list) -> int:
 
 
 def main() -> int:
+    """Builds the drive from the command line options and sends or prints it."""
     parser = argparse.ArgumentParser(description=__doc__.split("Run from")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--trips", type=int, default=1, help="number of trips (default 1)")

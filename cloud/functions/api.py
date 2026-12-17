@@ -52,6 +52,7 @@ SITE_DIR = Path(__file__).resolve().parent / "site_files"
 
 
 def _json(body, status: int = 200) -> func.HttpResponse:
+    """A JSON response the browser must not cache."""
     return func.HttpResponse(json.dumps(body), status_code=status, mimetype="application/json",
                              headers={"Cache-Control": "no-store"})
 
@@ -61,7 +62,8 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _handle(req: func.HttpRequest, work: Callable, access: Optional[str] = OWNER) -> func.HttpResponse:
+def _handle(req: func.HttpRequest, work: Callable,
+            access: Optional[str] = OWNER) -> func.HttpResponse:
     """
     _handle: Runs one API request: signs the user in, opens the database, checks they
              may use the device (if the route has one), runs `work`, and turns errors into
@@ -77,9 +79,11 @@ def _handle(req: func.HttpRequest, work: Callable, access: Optional[str] = OWNER
             cursor = conn.cursor()
 
             def query(statement):
+                """Runs a SELECT and returns its rows."""
                 return cursor.execute(statement.sql, statement.params).fetchall()
 
             def execute(statement):
+                """Runs a change and returns how many rows it touched."""
                 return cursor.execute(statement.sql, statement.params).rowcount
 
             user_id = int(query(api.upsert_user_sql(principal))[0][0])
@@ -132,6 +136,7 @@ def _send_cfg(query, device_id: str) -> bool:
 
 @bp.route(route="api/me", methods=["GET"], auth_level=AUTH)
 def api_me(req: func.HttpRequest) -> func.HttpResponse:
+    """The signed-in user's name and the devices they own."""
     def work(query, execute, user_id, _):
         principal = api.parse_principal(req.headers)
         return {"name": principal.name, "provider": principal.provider,
@@ -141,6 +146,7 @@ def api_me(req: func.HttpRequest) -> func.HttpResponse:
 
 @bp.route(route="api/vehicles", methods=["GET"], auth_level=AUTH)
 def api_vehicles(req: func.HttpRequest) -> func.HttpResponse:
+    """Every vehicle in the lookup table, for the setup form."""
     def work(query, execute, user_id, _):
         return {"vehicles": [api.vehicle_json(r) for r in query(api.vehicles_sql())]}
     return _handle(req, work, None)
@@ -227,6 +233,7 @@ def api_messages(req: func.HttpRequest) -> func.HttpResponse:
 
 @bp.route(route="api/devices/{device_id}/trips", methods=["GET"], auth_level=AUTH)
 def api_trips(req: func.HttpRequest) -> func.HttpResponse:
+    """The device's newest trips, for owner and viewers."""
     def work(query, execute, user_id, device_id):
         return {"trips": [api.trip_json(r) for r in query(api.trips_sql(device_id))]}
     return _handle(req, work, VIEWER)
@@ -243,6 +250,7 @@ def api_trip(req: func.HttpRequest) -> func.HttpResponse:
 
 @bp.route(route="api/devices/{device_id}/alerts", methods=["GET"], auth_level=AUTH)
 def api_alerts(req: func.HttpRequest) -> func.HttpResponse:
+    """The device's newest theft and low range alerts."""
     def work(query, execute, user_id, device_id):
         return {"alerts": [api.alert_json(r) for r in query(api.alerts_sql(device_id))]}
     return _handle(req, work, VIEWER)
@@ -250,6 +258,7 @@ def api_alerts(req: func.HttpRequest) -> func.HttpResponse:
 
 @bp.route(route="api/devices/{device_id}/health", methods=["GET"], auth_level=AUTH)
 def api_health(req: func.HttpRequest) -> func.HttpResponse:
+    """The device's newest logged faults (E15)."""
     def work(query, execute, user_id, device_id):
         return {"errors": [api.error_json(r) for r in query(api.errors_sql(device_id))]}
     return _handle(req, work, VIEWER)

@@ -5,8 +5,8 @@ Description: Generates one made-up drive in a 2008 Honda Fit, one row per 10 s t
              (MS2 E1): speed, RPM, fuel level and mass air flow. Used to test trip
              processing (replay_drive.py, cloud/functions/tests) and as the dashboard's demo
              drive (a copy in dashboard/index.html). The board no longer plays it back: the
-             firmware sends real OBD-II data only (since 2026-12-14). Speed, RPM, air flow and fuel are
-             computed from each other, so the trip's MPG comes out realistic.
+             firmware sends real OBD-II data only (since 2026-12-14). Speed, RPM, air flow
+             and fuel are computed from each other, so the trip's MPG comes out realistic.
              Run: python cloud/ml/fake_drive.py  (writes cloud/ml/data/fake_drive.csv)
              Development only; never deployed.
 Author(s):   Evan Sipple
@@ -57,12 +57,13 @@ MAF_PER_MPH2 = 0.0018
 MAF_PER_ACCEL = 0.5         # g/s per (mph/s x mph)
 DECEL_MAF_SHARE = 0.4       # share of cruise air flow while slowing (light throttle)
 
-# 14.7 is gasoline's stoichiometric air-fuel ratio; 6.17 lb/gal (2799 g/gal) is from the usual
-# OBD MPG formula. TODO(Evan): cite a primary source for both in docs/.
+# 14.7 is gasoline's stoichiometric air-fuel ratio; 6.17 lb/gal (2799 g/gal) is an average
+# density. Both come from the common OBD-II MPG-from-MAF formula, an approximation
+# (e.g. gist.github.com/korjaa/059127ad9c65cf0d71943c040fd989d7).
 AIR_FUEL_RATIO = 14.7
 GASOLINE_G_PER_GAL = 2799.0
 
-# Fuel tank capacity, US gal (cloud/sql/seed_vehicles.sql; TODO there to confirm it).
+# Fuel tank capacity, US gal (cloud/sql/seed_vehicles.sql, which cites the source).
 TANK_GAL = 10.8
 
 # Fuel level at the start of the drive, %.

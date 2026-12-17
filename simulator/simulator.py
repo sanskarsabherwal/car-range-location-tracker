@@ -116,7 +116,7 @@ def build_tel(device_id, seq):
         "ts": int(time.time()),
         "lat": 40.8202,   # fake: near UNL campus
         "lon": -96.7005,
-        "fa": 0,          # TODO(sanskar): confirm fa unit from the MS2 doc
+        "fa": 0,          # GPS fix age, s
         "spd": 25.0,      # mph
         "rpm": 1800,
         "fuel": 62.5,     # %
@@ -143,6 +143,7 @@ def main():
     result = {"rc": None}
 
     def on_connect(client, userdata, flags, reason_code, properties):
+        """Called by paho when the hub answers the login; wakes the waiting code."""
         result["rc"] = reason_code
         connected.set()
 
