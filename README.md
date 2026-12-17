@@ -57,7 +57,7 @@ Azure IoT Hub -> Azure Functions -> Azure SQL -> range model
 | LTE-M + MQTT/TLS to IoT Hub | E1 | Works on the bench and in the car |
 | Range on the device, from `cfg` | E5 | Works; `cfg` is saved in flash |
 | Screen | E6 | Not used in this version. The screen stayed white in testing |
-| Theft alert | E7 | Works in the car: started while armed, the phone got the ntfy alert (Dec 16). Time from engine start not measured |
+| Theft alert | E7 | Works in the car: armed with the engine running, the phone got the ntfy alert (Dec 16). Time from engine start not measured |
 | Low-range alert and threshold `cmd` | E8 | Threshold from the dashboard works end to end. Phone alert while driving and at trip end written; not yet tested in the car |
 | Commands only from IoT Hub | E9 | Arm, disarm and threshold reach the device from the dashboard |
 | Flash queue, oldest first | E10 | Works |
@@ -79,7 +79,7 @@ All the results below are from our own bench runs, the first in-car test on Dece
 | Fuel level PID 0x2F | Supported. First `tel` from the car: 92.94% fuel, 299.1 mi range |
 | `tel` from the car to Azure | Received with a GPS fix. On the Dec 16 drive it arrived about every 10 s and the car moved on the dashboard map |
 | Trips from real drives | Two trips stored on Dec 16: 1.38 mi at 13.4 MPG and 0.95 mi at 14.5 MPG |
-| Theft alert | Armed from the dashboard, then the Fit was started: the cloud sent the ntfy alert in the same second it got the theft message, and the phone received it |
+| Theft alert | Armed from the dashboard with the engine running: the cloud sent the ntfy alert in the same second it got the theft message, and the phone received it |
 | `cfg` from the cloud | Device applied 33 MPG / 10.8 gal and kept it after a reset |
 | `cmd` from the dashboard | Arm, disarm and an 80 mi threshold reached the device and were saved |
 | Reconnect after Azure drops the device | Device disabled in IoT Hub; it reconnected 10 s after being re-enabled, with no watchdog reset |
