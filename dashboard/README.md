@@ -30,14 +30,16 @@ then open http://localhost:8000.
 
 When the page is served by the Function App with the dashboard API (`cloud/functions/api.py`,
 setup in `cloud/functions/README.md`), `account.js` finds `/api/me` and turns on the account
-features: the signed-in name and **Sign out**, **Link your device** (by the ID on the in-car
-screen), **Arm / Disarm**, **Settings** (vehicle, tank size, low range threshold, ntfy phone
+features: the signed-in name and **Sign out**, **Open a device** (by its ID: links a new
+one, or views one someone else has linked), **Arm / Disarm**, **Settings** (vehicle, tank size, low range threshold, ntfy phone
 alerts), **Alerts** and **Device health**. The map then follows the linked device from the
 database every 10 s, and the Trips list comes from the `trips` table instead of being worked
 out in the page. Served any other way (the `http.server` command above), `/api/me` is missing
 and the page works as before, demo drive included.
 
 Azure's built-in sign-in requires a login for the page and every API route (E9).
+Anyone signed in who knows a device's ID can view it, including its location. Only the owner can
+arm it or change settings.
 Run `cloud/functions/publish.ps1` to put page changes online.
 
 ### Live messages from the board

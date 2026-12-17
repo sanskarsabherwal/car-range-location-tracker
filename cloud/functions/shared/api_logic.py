@@ -122,7 +122,7 @@ def check_device_id(device_id: Any) -> str:
     if not text.startswith("sim-"):
         text = text.replace(":", "").replace("-", "").upper()
     if not DEVICE_ID_PATTERN.match(text):
-        raise ApiError(400, "A device ID is the 12 characters shown on the in-car screen")
+        raise ApiError(400, "A device ID is 12 characters, 0-9 and A-F")
     return text
 
 
@@ -163,20 +163,28 @@ def owned_device_sql(user_id: int, device_id: str) -> Statement:
                      (device_id, user_id), "owned device")
 
 
+# Columns in device_json order
+_DEVICE_SELECT = (
+    "SELECT d.device_id, d.vehicle_id, v.[year], v.make, v.model, v.[trim],"
+    " COALESCE(d.tank_gal_manual, v.tank_gal), d.armed, d.low_range_thr_mi, d.mpg_pred,"
+    " CASE WHEN d.ntfy_topic IS NULL THEN 0 ELSE 1 END, d.last_seen, d.last_type,"
+    " d.last_lat, d.last_lon, d.last_fa, d.tank_gal_manual"
+    " FROM dbo.devices AS d LEFT JOIN dbo.vehicles AS v ON v.vehicle_id = d.vehicle_id")
+
+
 def my_devices_sql(user_id: int) -> Statement:
     """The user's devices with their settings and latest state."""
-    return Statement(
-        "SELECT d.device_id, d.vehicle_id, v.[year], v.make, v.model, v.[trim],"
-        " COALESCE(d.tank_gal_manual, v.tank_gal), d.armed, d.low_range_thr_mi, d.mpg_pred,"
-        " CASE WHEN d.ntfy_topic IS NULL THEN 0 ELSE 1 END, d.last_seen, d.last_type,"
-        " d.last_lat, d.last_lon, d.last_fa, d.tank_gal_manual"
-        " FROM dbo.devices AS d LEFT JOIN dbo.vehicles AS v ON v.vehicle_id = d.vehicle_id"
-        " WHERE d.user_id = ? ORDER BY d.device_id;",
-        (user_id,), "my devices")
+    return Statement(_DEVICE_SELECT + " WHERE d.user_id = ? ORDER BY d.device_id;",
+                     (user_id,), "my devices")
+
+
+def device_sql(device_id: str) -> Statement:
+    """One device with its settings and latest state."""
+    return Statement(_DEVICE_SELECT + " WHERE d.device_id = ?;", (device_id,), "device")
 
 
 def device_json(row: Sequence) -> dict:
-    """One row of my_devices_sql as JSON."""
+    """One row of my_devices_sql or device_sql as JSON."""
     vehicle = None
     if row[1] is not None:
         vehicle = {"vehicle_id": row[1], "year": row[2], "make": row[3], "model": row[4],
@@ -186,6 +194,12 @@ def device_json(row: Sequence) -> dict:
             "alerts_on": bool(row[10]), "last_seen": unix(row[11]), "last_type": row[12],
             "last_lat": _num(row[13]), "last_lon": _num(row[14]), "last_fa": row[15],
             "tank_gal_manual": _num(row[16])}
+
+
+def viewer_json(device: dict) -> dict:
+    """device_json without what only the owner should know: a thief could check whether
+    theft alerts are on."""
+    return {k: v for k, v in device.items() if k not in ("armed", "alerts_on")}
 
 
 def link_device_sql(user_id: int, device_id: str, now: datetime) -> Statement:
@@ -388,6 +402,33 @@ def trip_json(r: Sequence) -> dict:
             "end_lon": _num(r[6]), "miles": _num(r[7]), "gallons": _num(r[8]),
             "mpg": _num(r[9]), "avg_speed_mph": _num(r[10]), "idle_s": r[11],
             "length_s": r[12], "mpg_pred_at_start": _num(r[13])}
+
+
+def check_trip_id(raw: Optional[str]) -> int:
+    """The {trip_id} of a route as a number; ApiError 404 if it can't be one."""
+    if not raw or not re.fullmatch(r"[0-9]{1,9}", raw):
+        raise ApiError(404, "No such trip")
+    return int(raw)
+
+
+def trip_rows_sql(device_id: str, trip_id: int) -> Statement:
+    """The tel rows of one trip, oldest first. None if the trip is another device's."""
+    return Statement(
+        f"SELECT TOP {MAX_ROWS} m.lat, m.lon, m.spd, m.fuel FROM dbo.trips AS t"
+        " JOIN dbo.telemetry AS m ON m.device_id = t.device_id"
+        " AND m.ts BETWEEN t.start_ts AND t.end_ts"
+        " WHERE t.trip_id = ? AND t.device_id = ? ORDER BY m.ts, m.seq;",
+        (trip_id, device_id), "trip rows")
+
+
+def trip_detail_json(rows: Sequence) -> dict:
+    """What the trips table doesn't hold, from trip_rows_sql's rows: the route, the fastest
+    10 s average speed, and the fuel level at each end (None if never reported)."""
+    fuel = [_num(r[3]) for r in rows if r[3] is not None]
+    return {"route": [[_num(r[0]), _num(r[1])] for r in rows
+                      if r[0] is not None and r[1] is not None],
+            "top_speed_mph": max((_num(r[2]) for r in rows if r[2] is not None), default=None),
+            "fuel_start": fuel[0] if fuel else None, "fuel_end": fuel[-1] if fuel else None}
 
 
 def alerts_sql(device_id: str) -> Statement:

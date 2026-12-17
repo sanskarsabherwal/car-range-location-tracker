@@ -73,8 +73,9 @@ This Function App serves the dashboard and its API at one address. **App Service
 authentication** (Azure's built-in sign-in, Microsoft accounts) sits in front of both and
 passes the signed-in user in `x-ms-client-principal-*` headers, which callers cannot set
 themselves ([Microsoft docs](https://learn.microsoft.com/en-us/azure/app-service/configure-authentication-user-identities)).
-Every API route checks those headers, and every device route checks that the user owns the
-device; another user's device answers 404, the same as an unknown one.
+Every API route checks those headers. Anyone signed in who knows a linked device's ID can view
+it (the GET routes), which includes its location. Only the owner can arm it or change settings,
+and only the owner is told whether it is armed.
 
 **Without that sign-in in front, anyone could forge the headers.** So the page and the API are
 off unless the app setting `DASHBOARD_API` is `on`. Never turn sign-in off while it is on.
@@ -87,10 +88,12 @@ regions it runs in, so this replaced it on 2026-12-15. It also saves about $9/mo
 | `GET /api/me` | The user and their devices with settings and latest state |
 | `GET /api/vehicles` | Vehicle list for the setup page (E11) |
 | `POST /api/devices` `{"device_id"}` | Link a registered device; 409 if it is someone else's (E9) |
-| `PUT /api/devices/{id}/settings` | Any of `vehicle_id`, `tank_gal_manual` (null clears), `low_range_thr_mi` (5-500), `ntfy_topic` (null or "" turns alerts off). Sends `cfg` on a vehicle or tank change, `cmd thr` on a threshold change |
-| `POST /api/devices/{id}/arm` `{"armed": true}` | Arms or disarms; sends `cmd arm` / `cmd disarm` (E7) |
+| `GET /api/devices/{id}` | One device's latest state, for its owner or a viewer |
+| `PUT /api/devices/{id}/settings` | Owner only. Any of `vehicle_id`, `tank_gal_manual` (null clears), `low_range_thr_mi` (5-500), `ntfy_topic` (null or "" turns alerts off). Sends `cfg` on a vehicle or tank change, `cmd thr` on a threshold change |
+| `POST /api/devices/{id}/arm` `{"armed": true}` | Owner only. Arms or disarms; sends `cmd arm` / `cmd disarm` (E7) |
 | `GET /api/devices/{id}/messages?since=<Unix s>` | `tel`, `park` and `theft` since then (default 6 h, at most 1 day), in the board's own message format, so the dashboard's map reads them like live messages (E1, E2) |
 | `GET /api/devices/{id}/trips` | Last 50 trips (E4) |
+| `GET /api/devices/{id}/trips/{trip_id}` | One trip's route, top speed and fuel level at each end |
 | `GET /api/devices/{id}/alerts` | Last 50 alerts and whether the phone alert went out |
 | `GET /api/devices/{id}/health` | Last 50 error uploads, named from the firmware's `status.h` codes (E15) |
 
@@ -108,7 +111,7 @@ password is stored anywhere.
 
 1. **Database:** run `cloud/sql/schema.sql` and `cloud/sql/seed_vehicles.sql` (a database made
    before 2026-12-15 instead needs only `cloud/sql/2026-12-15_alerts.sql`), then register the
-   board (its ID is the MAC it prints at startup and shows on the screen):
+   board (its ID is the MAC it prints at startup):
    ```sql
    INSERT INTO dbo.devices (device_id, vehicle_id)
    SELECT '<BOARD_MAC>', vehicle_id FROM dbo.vehicles

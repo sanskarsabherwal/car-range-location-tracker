@@ -213,6 +213,7 @@ Revision:    0.1, 2026-12-03, first version
     table.trips tbody tr { cursor: pointer; }
     table.trips tbody tr:hover td { background: var(--raised); }
     table.trips tbody tr.sel td { background: var(--gold-soft); }
+    dl.trip-facts { margin-top: 10px; padding: 10px 12px; background: var(--raised); border-radius: 8px; }
     table.trips .now { color: var(--good); }
 
     /* account features (account.js) */
@@ -350,14 +351,16 @@ Revision:    0.1, 2026-12-03, first version
         <!-- Account features (account.js). Shown only when the page is served by Azure Static
              Web Apps with the dashboard API; hidden for the demo drive and live_feed.py. -->
         <section id="linkPanel" class="cloud" hidden>
-            <h2>Link your device</h2>
-            <p class="note">Enter the device ID shown at the bottom of the in-car screen.</p>
+            <h2>Open a device</h2>
+            <p class="note">Enter a device ID. A new device is linked to your account; one that someone has already linked opens view-only.</p>
             <div class="row">
                 <input type="text" id="linkId" placeholder="C82E18ACA46C" maxlength="17" aria-label="Device ID" autocomplete="off">
-                <button class="act primary" id="linkBtn">Link</button>
+                <button class="act primary" id="linkBtn">Open</button>
             </div>
             <p class="note" id="linkNote"></p>
         </section>
+
+        <p class="note" id="viewNote" hidden>View only. The owner controls theft alerts and settings.</p>
 
         <section id="armPanel" class="cloud arm-row" hidden>
             <div>
@@ -377,6 +380,7 @@ Revision:    0.1, 2026-12-03, first version
                 </table>
             </div>
             <p class="note" id="tripNote">No trips yet.</p>
+            <dl class="facts trip-facts" id="tripFacts" hidden></dl>
         </section>
 
         <details class="more cloud" id="alertsPanel" hidden>
@@ -835,6 +839,13 @@ let selectedTripTs = null;
 const tripLine = L.polyline([], { color: "#5cc9b5", weight: 6, opacity: 0.9 }).addTo(map);
 
 /** Fills the Trips table, newest first, and draws the picked trip's route. */
+/** Shows the picked trip's details under the list: [label, text] pairs, or null to hide. */
+function showTripFacts(facts) {
+    const el = document.getElementById("tripFacts");
+    el.hidden = !facts;
+    el.innerHTML = (facts || []).map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join("");
+}
+
 function renderTrips(msgs) {
     const trips = splitTrips(msgs);
     const picked = trips.find(t => t.startTs === selectedTripTs);
@@ -842,6 +853,14 @@ function renderTrips(msgs) {
         selectedTripTs = null;
     }
     tripLine.setLatLngs(picked ? picked.points : []);
+    showTripFacts(picked ? [
+        ["Started", fmtTime(picked.startTs)],
+        ["Ended", picked.ended ? fmtTime(picked.endTs) : "still going"],
+        ["Time", fmtDuration(picked.durationS)],
+        ["Distance", `${picked.miles.toFixed(2)} mi`],
+        ["Fuel used", `${picked.gallons.toFixed(3)} gal`],
+        ["MPG", picked.mpg ? picked.mpg.toFixed(1) : "–"],
+    ] : null);
 
     document.getElementById("tripBody").innerHTML = trips.slice().reverse().map(t => `
         <tr data-start="${t.startTs}" class="${t.startTs === selectedTripTs ? "sel" : ""}"
@@ -859,7 +878,7 @@ function renderTrips(msgs) {
         const gallons = done.reduce((s, t) => s + t.gallons, 0);
         note = `${trips.length} trip${trips.length === 1 ? "" : "s"}` +
                (gallons > 0 ? ` · ${miles.toFixed(1)} mi at ${(miles / gallons).toFixed(1)} MPG over finished trips` : "") +
-               ". Click a trip to show its route.";
+               ". Click a trip to show its details and route.";
     }
     document.getElementById("tripNote").textContent = note;
 }

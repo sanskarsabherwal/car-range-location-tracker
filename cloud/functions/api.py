@@ -3,28 +3,32 @@ File:        api.py
 Module:      cloud / dashboard API
 Description: The dashboard site: its page files at / and its API at /api/... (MS2 E9, E11,
              E15, plan E3). App Service authentication signs the user in before any request
-             gets here and passes who they are; every API route checks it, and every device
-             route checks the user owns the device. Checks, SQL and JSON live in shared/api_logic.py.
+             gets here and passes who they are; every API route checks it. Anyone signed in who
+             knows a linked device's ID can view it; only its owner can change anything.
+             Checks, SQL and JSON live in shared/api_logic.py.
                GET  /                                the dashboard page and its scripts
                GET  /api/me                          the user and their devices
                GET  /api/vehicles                    vehicle lookup table (E11)
                POST /api/devices                     link a device {"device_id"} (E9, E11)
+               GET  /api/devices/{id}                one device's latest state
                PUT  /api/devices/{id}/settings       vehicle, tank, threshold, alert topic
                POST /api/devices/{id}/arm            {"armed": true|false} (E7, E9)
                GET  /api/devices/{id}/messages       tel/park/theft since ?since=<Unix s>
                GET  /api/devices/{id}/trips          trip history (E4)
+               GET  /api/devices/{id}/trips/{n}      one trip's route, top speed, fuel level
                GET  /api/devices/{id}/alerts         theft and low-range alerts (E7, E8)
                GET  /api/devices/{id}/health         error log uploads, last seen (E15)
 Author(s):   Evan Sipple
 Created:     2026-12-15
 Revision:    0.1, 2026-12-15, first version
+             0.2, 2026-12-16, anyone signed in can view a device by its ID
 """
 
 import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 
 import azure.functions as func
 
@@ -38,6 +42,10 @@ bp = func.Blueprint()
 # DASHBOARD_API is on (see function_app.py).
 AUTH = func.AuthLevel.ANONYMOUS
 
+
+# Who a device route is for (_handle)
+OWNER = "owner"    # only the owner: anything that changes the device
+VIEWER = "viewer"  # any signed-in user who knows the ID: reading only
 
 # Copies of the dashboard's files, put here by publish.ps1 (gitignored)
 SITE_DIR = Path(__file__).resolve().parent / "site_files"
@@ -53,16 +61,17 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _handle(req: func.HttpRequest, work: Callable, owned: bool = True) -> func.HttpResponse:
+def _handle(req: func.HttpRequest, work: Callable, access: Optional[str] = OWNER) -> func.HttpResponse:
     """
-    _handle: Runs one API request: signs the user in, opens the database, checks the device
-             is theirs (if the route has one), runs `work`, and turns errors into responses.
+    _handle: Runs one API request: signs the user in, opens the database, checks they
+             may use the device (if the route has one), runs `work`, and turns errors into
+             responses.
     work:    function(query, execute, user_id, device_id) returning (body, status) or a body
-    owned:   True if the route has a {device_id} the user must own
+    access:  OWNER or VIEWER for a route with a {device_id}, None for one without
     """
     try:
         principal = api.parse_principal(req.headers)
-        device_id = api.check_device_id(req.route_params.get("device_id")) if owned else None
+        device_id = api.check_device_id(req.route_params.get("device_id")) if access else None
         conn = db.connect()
         try:
             cursor = conn.cursor()
@@ -74,10 +83,13 @@ def _handle(req: func.HttpRequest, work: Callable, owned: bool = True) -> func.H
                 return cursor.execute(statement.sql, statement.params).rowcount
 
             user_id = int(query(api.upsert_user_sql(principal))[0][0])
-            if owned and not query(api.owned_device_sql(user_id, device_id)):
-                # Same answer whether it is someone else's or not registered, so the API
-                # does not tell strangers which device IDs exist
+            if access == OWNER and not query(api.owned_device_sql(user_id, device_id)):
                 raise api.ApiError(404, "No such device on your account")
+            if access == VIEWER:
+                owner = query(api.device_owner_sql(device_id))
+                # A device nobody has linked has no owner yet, so there is nothing to view
+                if not owner or owner[0][0] is None:
+                    raise api.ApiError(404, "No linked device has that ID")
             result = work(query, execute, user_id, device_id)
             conn.commit()
         finally:
@@ -124,14 +136,14 @@ def api_me(req: func.HttpRequest) -> func.HttpResponse:
         principal = api.parse_principal(req.headers)
         return {"name": principal.name, "provider": principal.provider,
                 "devices": [api.device_json(r) for r in query(api.my_devices_sql(user_id))]}
-    return _handle(req, work, owned=False)
+    return _handle(req, work, None)
 
 
 @bp.route(route="api/vehicles", methods=["GET"], auth_level=AUTH)
 def api_vehicles(req: func.HttpRequest) -> func.HttpResponse:
     def work(query, execute, user_id, _):
         return {"vehicles": [api.vehicle_json(r) for r in query(api.vehicles_sql())]}
-    return _handle(req, work, owned=False)
+    return _handle(req, work, None)
 
 
 @bp.route(route="api/devices", methods=["POST"], auth_level=AUTH)
@@ -141,13 +153,24 @@ def api_link(req: func.HttpRequest) -> func.HttpResponse:
         device_id = api.check_device_id(_body(req).get("device_id"))
         owner = query(api.device_owner_sql(device_id))
         if not owner:
-            raise api.ApiError(404, "That device is not registered. Check the ID on the screen.")
+            raise api.ApiError(404, "That device is not registered. Check the ID.")
         if owner[0][0] == user_id:
             return {"device_id": device_id, "linked": True}
         if execute(api.link_device_sql(user_id, device_id, _now())) != 1:
             raise api.ApiError(409, "That device is already linked to another account")
         return {"device_id": device_id, "linked": True}, 201
-    return _handle(req, work, owned=False)
+    return _handle(req, work, None)
+
+
+@bp.route(route="api/devices/{device_id}", methods=["GET"], auth_level=AUTH)
+def api_device(req: func.HttpRequest) -> func.HttpResponse:
+    """One device's latest state, for its owner or a viewer."""
+    def work(query, execute, user_id, device_id):
+        device = api.device_json(query(api.device_sql(device_id))[0])
+        if not query(api.owned_device_sql(user_id, device_id)):
+            device = api.viewer_json(device)
+        return {"device": device}
+    return _handle(req, work, VIEWER)
 
 
 @bp.route(route="api/devices/{device_id}/settings", methods=["PUT"], auth_level=AUTH)
@@ -199,28 +222,37 @@ def api_messages(req: func.HttpRequest) -> func.HttpResponse:
         return {"messages": api.messages_json(device_id,
                                               query(api.telemetry_rows_sql(device_id, start)),
                                               parks, query(api.theft_rows_sql(device_id, start)))}
-    return _handle(req, work)
+    return _handle(req, work, VIEWER)
 
 
 @bp.route(route="api/devices/{device_id}/trips", methods=["GET"], auth_level=AUTH)
 def api_trips(req: func.HttpRequest) -> func.HttpResponse:
     def work(query, execute, user_id, device_id):
         return {"trips": [api.trip_json(r) for r in query(api.trips_sql(device_id))]}
-    return _handle(req, work)
+    return _handle(req, work, VIEWER)
+
+
+@bp.route(route="api/devices/{device_id}/trips/{trip_id}", methods=["GET"], auth_level=AUTH)
+def api_trip(req: func.HttpRequest) -> func.HttpResponse:
+    """One trip's route and details, however old it is."""
+    def work(query, execute, user_id, device_id):
+        trip_id = api.check_trip_id(req.route_params.get("trip_id"))
+        return api.trip_detail_json(query(api.trip_rows_sql(device_id, trip_id)))
+    return _handle(req, work, VIEWER)
 
 
 @bp.route(route="api/devices/{device_id}/alerts", methods=["GET"], auth_level=AUTH)
 def api_alerts(req: func.HttpRequest) -> func.HttpResponse:
     def work(query, execute, user_id, device_id):
         return {"alerts": [api.alert_json(r) for r in query(api.alerts_sql(device_id))]}
-    return _handle(req, work)
+    return _handle(req, work, VIEWER)
 
 
 @bp.route(route="api/devices/{device_id}/health", methods=["GET"], auth_level=AUTH)
 def api_health(req: func.HttpRequest) -> func.HttpResponse:
     def work(query, execute, user_id, device_id):
         return {"errors": [api.error_json(r) for r in query(api.errors_sql(device_id))]}
-    return _handle(req, work)
+    return _handle(req, work, VIEWER)
 
 
 @bp.route(route="{*path}", methods=["GET"], auth_level=AUTH)

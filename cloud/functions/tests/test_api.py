@@ -112,11 +112,11 @@ def test_messages_in_board_format():
 
 def test_all_sql_params_match():
     p = al.Principal("u", "n", "aad")
-    for st in (al.upsert_user_sql(p), al.owned_device_sql(1, "X"), al.my_devices_sql(1),
+    for st in (al.upsert_user_sql(p), al.owned_device_sql(1, "X"), al.my_devices_sql(1), al.device_sql("X"),
                al.link_device_sql(1, "X", NOW), al.device_owner_sql("X"), al.vehicles_sql(),
                al.vehicle_exists_sql(1), al.cfg_values_sql("X"), al.set_armed_sql("X", True),
                al.telemetry_rows_sql("X", NOW), al.park_rows_sql("X", NOW),
-               al.last_park_sql("X"), al.theft_rows_sql("X", NOW), al.trips_sql("X"),
+               al.last_park_sql("X"), al.theft_rows_sql("X", NOW), al.trips_sql("X"), al.trip_rows_sql("X", 9),
                al.alerts_sql("X"), al.errors_sql("X")):
         assert st.sql.count("?") == len(st.params), st.purpose
 
@@ -146,12 +146,18 @@ class FakeCursor:
             self.rows = [(1,)]
         elif sql.startswith("SELECT 1 FROM dbo.devices WHERE device_id = ? AND user_id"):
             self.rows = [(1,)] if params[1] == self.owner_user_id else []
+        elif sql.startswith("SELECT d.device_id") and "WHERE d.device_id" in sql:
+            self.rows = [("C82E18ACA46C", None, None, None, None, None, None, True, 50, 29.8, 1,
+                          NOW, "tel", 40.8, -96.7, 2, None)]
         elif sql.startswith("SELECT user_id FROM dbo.devices"):
             self.rows = [(self.linked_to,)] if params[0] == "C82E18ACA46C" else []
         elif sql.startswith("UPDATE dbo.devices SET user_id"):
             self.rowcount = 1 if self.linked_to is None else 0
         elif sql.startswith("UPDATE"):
             self.rowcount = 1
+        elif "JOIN dbo.telemetry" in sql:
+            self.rows = [(40.8, -96.7, 21.5, 61.0), (None, None, 44.2, None),
+                         (40.9, -96.6, 30.0, 59.5)]
         elif "FROM dbo.trips" in sql:
             self.rows = [(9, NOW - timedelta(minutes=20), NOW, 40.8, -96.7, 40.9, -96.7, 8.58,
                           0.3, 28.6, 32.5, 120, 950, 29.8)]
@@ -196,15 +202,75 @@ def test_no_sign_in_touches_nothing(monkeypatch):
     assert status == 401 and cursor.ran == []
 
 
-def test_someone_elses_device_is_not_found(monkeypatch):
-    status, body, _, conn = call(monkeypatch, api.api_trips, owner_user_id=2,
-                                 route={"device_id": "C82E18ACA46C"})
+VIEW_ROUTES = [api.api_device, api.api_messages, api.api_trips, api.api_alerts, api.api_health]
+
+
+@pytest.mark.parametrize("handler", VIEW_ROUTES)
+def test_viewer_can_read(monkeypatch, handler):
+    status, _, _, _ = call(monkeypatch, handler, owner_user_id=2, linked_to=2,
+                           route={"device_id": "C82E18ACA46C"})
+    assert status == 200
+
+
+@pytest.mark.parametrize("handler", VIEW_ROUTES)
+@pytest.mark.parametrize("device_id", ["C82E18ACA46C", "AAAAAAAAAAAA"])
+def test_unlinked_or_unknown_cannot_be_viewed(monkeypatch, handler, device_id):
+    status, _, _, _ = call(monkeypatch, handler, owner_user_id=None,
+                           route={"device_id": device_id})
+    assert status == 404
+
+
+@pytest.mark.parametrize("handler", VIEW_ROUTES)
+def test_viewing_needs_sign_in(monkeypatch, handler):
+    status, _, cursor, _ = call(monkeypatch, handler, header=False, linked_to=2,
+                                route={"device_id": "C82E18ACA46C"})
+    assert status == 401 and cursor.ran == []
+
+
+@pytest.mark.parametrize("handler, method, body", [
+    (api.api_arm, "POST", {"armed": False}),
+    (api.api_settings, "PUT", {"low_range_thr_mi": 60}),
+])
+def test_viewer_cannot_change_anything(monkeypatch, handler, method, body):
+    status, _, cursor, conn = call(monkeypatch, handler, method=method, body=body,
+                                   owner_user_id=2, linked_to=2,
+                                   route={"device_id": "C82E18ACA46C"})
     assert status == 404 and not conn.committed
+    assert not any(s.startswith("UPDATE") for s in cursor.ran)
+
+
+def test_only_owner_sees_armed(monkeypatch):
+    route = {"device_id": "C82E18ACA46C"}
+    _, own, _, _ = call(monkeypatch, api.api_device, linked_to=1, route=route)
+    _, other, _, _ = call(monkeypatch, api.api_device, owner_user_id=2, linked_to=2, route=route)
+    assert own["device"]["armed"] is True and own["device"]["alerts_on"] is True
+    assert not {"armed", "alerts_on"} & set(other["device"])
 
 
 def test_own_trips(monkeypatch):
-    status, body, _, _ = call(monkeypatch, api.api_trips, route={"device_id": "C82E18ACA46C"})
+    status, body, _, _ = call(monkeypatch, api.api_trips, linked_to=1,
+                              route={"device_id": "C82E18ACA46C"})
     assert status == 200 and body["trips"][0]["miles"] == 8.58
+
+
+def test_trip_detail(monkeypatch):
+    status, body, _, _ = call(monkeypatch, api.api_trip, linked_to=1,
+                              route={"device_id": "C82E18ACA46C", "trip_id": "9"})
+    assert status == 200
+    assert body == {"route": [[40.8, -96.7], [40.9, -96.6]], "top_speed_mph": 44.2,
+                    "fuel_start": 61.0, "fuel_end": 59.5}
+
+
+@pytest.mark.parametrize("trip_id", ["", "abc", "-1", "1;", "99999999999"])
+def test_bad_trip_id(monkeypatch, trip_id):
+    status, _, _, _ = call(monkeypatch, api.api_trip, linked_to=1,
+                           route={"device_id": "C82E18ACA46C", "trip_id": trip_id})
+    assert status == 404
+
+
+def test_trip_without_rows():
+    assert al.trip_detail_json([]) == {"route": [], "top_speed_mph": None, "fuel_start": None,
+                                       "fuel_end": None}
 
 
 def test_link_free_device(monkeypatch):
