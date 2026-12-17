@@ -45,7 +45,7 @@ Azure IoT Hub -> Azure Functions -> Azure SQL -> range model
 |---|---|
 | Firmware | Reads speed, RPM, fuel level and air flow every second, and computes range. Sends `tel` every 10 s while the engine runs, plus `park`, `theft`, `hb` and `err`. Every message goes through a flash queue first. |
 | Cloud | Checks and stores messages, splits them into trips, computes MPG and refits the range model after each trip. Sends `cfg` (predicted MPG, tank size) and `cmd` (arm, disarm, low-range threshold) back to the device, and sends theft and low-range phone alerts. |
-| Dashboard | Live map, last parked spot, trips, alerts, device health, arm/disarm and settings. Behind Microsoft sign-in, and each user sees only their own device. |
+| Dashboard | Live map, last parked spot, trips, alerts, device health, arm/disarm and settings. Behind Microsoft sign-in. Only the owner can arm the device or change its settings, but anyone signed in who has the device ID can view it, so everyone who drives the car can see where it is. |
 
 ## 2. Status
 
@@ -93,6 +93,8 @@ All the results below are from our own bench runs and the first in-car test on D
 - **New firmware.** Added GPS, `park`, `theft`, `hb` and `err` messages, `cfg` and `cmd` handling, task and modem watchdogs, and a 30 s login retry while the device is disconnected.
 - **Cloud.** Finished ingest, trips, the range model refit, phone alerts through ntfy, and the dashboard API.
 - **Dashboard hosting.** The dashboard is served from the Function App behind App Service sign-in, because the subscription's policy blocks Static Web Apps in every region it runs in. The Streamlit pre-demo page was dropped.
+- **Shared viewing.** A car can have more than one driver, so anyone signed in can open a device by its ID and see its map, trips and last known location. Only the owner can arm it or change settings.
+- **Trip details.** Clicking a trip on the dashboard shows its route on the map, its top speed and the fuel level at the start and end.
 - **Model training.** The model trains inside the trips Function instead of Azure ML, because Azure ML has no free tier.
 - **Screen dropped.** The ILI9341 screen stayed white and never answered over SPI, so it is not used. Range, fuel and alerts are on the dashboard and phone alerts instead.
 - **Low-range alert while driving.** The cloud now also sends a phone alert as soon as range drops below the threshold during a drive, not only at the end of the trip.
