@@ -5,7 +5,7 @@ Description: Azure Functions entry point (Python v2 programming model).
              ingest: reads every device message from IoT Hub's built-in endpoint and stores
              it in Azure SQL by type (MS2 §9.4 step 2, plan E1). Checking and SQL building live
              in shared/ingest.py.
-             trips: every 2 minutes, turns finished drives into trips, refits the range model,
+             trips: every 30 seconds, turns finished drives into trips, refits the range model,
              sends the device its new predicted MPG (cfg) and flags low range (MS2 E4, E5,
              E8). Logic in shared/trips.py and shared/trip_job.py.
              Both send the owner's phone alerts (E7, E8) through shared/alert_job.py.
@@ -16,6 +16,7 @@ Revision:    0.1, 2026-12-03, ingest function
              0.2, 2026-12-14, trips function
              0.3, 2026-12-15, phone alerts, cfg to the device, dashboard API
              0.4, 2026-12-16, low-range alert pushed while driving (E8)
+             0.5, 2026-12-16, trips every 30 s instead of 2 min
 """
 
 import logging
@@ -127,7 +128,7 @@ def ingest(events: List[func.EventHubEvent]) -> None:
             stored += 1
 
         # After the rows are committed. A failed push must not fail the batch (that would
-        # store it again for nothing): the trips timer retries it within 2 minutes.
+        # store it again for nothing): the trips timer retries it within 30 seconds.
         for device_id in alert_devices:
             try:
                 send_pending(*_db_functions(conn, cursor), now.replace(tzinfo=None), device_id)
@@ -140,9 +141,9 @@ def ingest(events: List[func.EventHubEvent]) -> None:
     logging.info("Ingest batch: %d stored, %d dropped", stored, dropped)
 
 
-# Trip processing every 2 min (NCRONTAB, seconds first), so a trip is stored ~7 min after the
-# engine stops. ~22,000 runs a month, inside the free grant.
-TRIPS_SCHEDULE = "0 */2 * * * *"
+# Trip processing every 30 s (NCRONTAB, seconds first), so a trip is stored within 30 s of its
+# park message, or ~5.5 min after the last tel if no park arrives. ~86,000 runs a month.
+TRIPS_SCHEDULE = "*/30 * * * * *"
 
 
 @app.function_name("trips")

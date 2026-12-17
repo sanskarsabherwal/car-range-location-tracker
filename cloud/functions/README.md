@@ -3,7 +3,7 @@
 | Function | Trigger | What it does |
 |---|---|---|
 | `ingest` | IoT Hub messages (built-in endpoint, consumer group `$Default`) | Checks each device message against the MS2 message dictionary and stores it in Azure SQL by type |
-| `trips` | Timer, every 2 minutes | Turns finished drives into rows in `trips`, refits the range model, sends the device its predicted MPG, flags low range, sends phone alerts |
+| `trips` | Timer, every 30 seconds | Turns finished drives into rows in `trips`, refits the range model, sends the device its predicted MPG, flags low range, sends phone alerts |
 | `page` | HTTP, `/` | Serves the dashboard's files (`dashboard/`, copied in by `publish.ps1`) |
 | `api_*` | HTTP, `/api/...` | The dashboard API: account, device linking, settings, arm/disarm, live messages, trips, alerts, device health (`api.py`) |
 
@@ -33,8 +33,8 @@ What `trips` does on each run, for every device with telemetry newer than its la
   The dashboard uses the same rule, so both show the same trips.
 - **Waits until a trip is finished.** The newest trip is finished at a `park`, or once nothing
   has been *received* from the device for 5 minutes (received time, so a board uploading its
-  backlog after an outage is not cut off). A trip shows up about 7 minutes after the engine
-  turns off, or about 2 minutes after a `park`.
+  backlog after an outage is not cut off). A trip shows up about 5.5 minutes after the engine
+  turns off, or within 30 seconds of a `park`.
 - **Late messages extend the newest trip.** Rows that arrive after an outage and belong to the
   newest stored trip update that row instead of making a second trip (T10). Older trips are final.
 - **Stores the trip:** miles from speed × 10 s, gallons from MAF × 10 s ÷ 14.7 ÷ 2799 g/gal, MPG
@@ -153,7 +153,7 @@ simulator device (needs `simulator/.env` and `pip install -r simulator/requireme
 ```powershell
 python cloud\ml\replay_drive.py --trips 6
 ```
-Add `--no-park` to send no park messages, as when a `park` is lost. About 7 minutes later:
+Add `--no-park` to send no park messages, as when a `park` is lost. About 5.5 minutes later:
 ```sql
 SELECT trip_id, start_ts, end_ts, distance_mi, mpg, mpg_pred_at_start FROM dbo.trips
 WHERE device_id = 'sim-0001' ORDER BY end_ts;

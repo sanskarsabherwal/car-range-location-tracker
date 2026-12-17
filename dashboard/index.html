@@ -19,6 +19,7 @@ Created:     2026-12-03
 Revision:    0.1, 2026-12-03, first version
              0.2, 2026-12-14, trip history; the demo drive can play several trips
              0.3, 2026-12-15, account features (account.js) when served with the API
+             0.4, 2026-12-16, fuel level and range smoothed over 2 min
 -->
 <html lang="en">
 <head>
@@ -474,6 +475,10 @@ const LIVE_WINDOW_S = 40;
 // than most stops. A park message always ends a trip.
 const TRIP_GAP_S = 300;
 
+// Fuel level and range show the median of this many seconds of tel, since gas sloshing in the
+// tank makes single readings jump. Our choice: 12 messages, and fuel drops slowly.
+const FUEL_SMOOTH_S = 120;
+
 // Miles of a trip below which its MPG is not shown (too little driving to mean anything).
 const MIN_TRIP_MI = 0.05;
 
@@ -712,6 +717,26 @@ function tripStats(msgs) {
     return trip || { miles: 0, gallons: 0, mpg: null, ended: false };
 }
 
+/**
+ * smoothed: Median of a tel field over the last FUEL_SMOOTH_S of the newest trip, so one
+ *           sloshed fuel reading barely moves it. Never reaches into an earlier trip, since the
+ *           tank may have been filled in between.
+ * trip:  the newest trip from tripStats
+ * field: tel field name, "fuel" or "rng"
+ * returns: the median, or null if no message in that time has the field
+ */
+function smoothed(trip, field) {
+    const values = (trip.tels || [])
+        .filter(m => trip.endTs - m.ts < FUEL_SMOOTH_S && m[field] !== undefined)
+        .map(m => m[field])
+        .sort((a, b) => a - b);
+    if (!values.length) {
+        return null;
+    }
+    const mid = Math.floor(values.length / 2);
+    return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+}
+
 // --- Drawing ---
 
 function render() {
@@ -793,25 +818,26 @@ function renderReadouts(msgs, posMsg) {
 
     set("vSpd", tel && tel.spd !== undefined ? tel.spd.toFixed(0) : "–", "mph");
     set("vRpm", tel && tel.rpm !== undefined ? Math.round(tel.rpm).toLocaleString() : "–", "rpm");
-    set("vFuel", tel && tel.fuel !== undefined ? tel.fuel.toFixed(1) : "–", "%");
-    document.getElementById("fuelBar").style.width = `${tel && tel.fuel !== undefined ? Math.max(0, Math.min(100, tel.fuel)) : 0}%`;
 
     const trip = tripStats(msgs);
+    const fuelPct = smoothed(trip, "fuel");
+    set("vFuel", fuelPct !== null ? fuelPct.toFixed(1) : "–", "%");
+    document.getElementById("fuelBar").style.width = `${fuelPct !== null ? Math.max(0, Math.min(100, fuelPct)) : 0}%`;
+
     set("vMpg", trip.mpg ? trip.mpg.toFixed(1) : "–", "");
     document.getElementById("vTrip").textContent =
         trip.miles > 0 ? `${trip.ended ? "Last trip: " : ""}${trip.miles.toFixed(2)} mi · ${trip.gallons.toFixed(3)} gal` : " ";
 
     // Range: the device's own rng if it sent one, else fuel × tank × the EPA combined blend,
     // which is what range_model.py uses before any trip history exists.
-    let rangeMi = null;
+    let rangeMi = smoothed(trip, "rng");
     let src = " ";
-    if (tel && tel.rng !== undefined) {
-        rangeMi = tel.rng;
-        src = "Calculated on the device";
-    } else if (tel && tel.fuel !== undefined) {
+    if (rangeMi !== null) {
+        src = "Calculated on the device, 2 min median";
+    } else if (fuelPct !== null) {
         const mpg = epaBlendMpg(EPA_COMBINED_CITY_SHARE);
-        rangeMi = tel.fuel / 100 * TANK_GAL * mpg;
-        src = `${tel.fuel.toFixed(1)} % × ${TANK_GAL} gal × ${mpg.toFixed(1)} MPG (EPA blend)`;
+        rangeMi = fuelPct / 100 * TANK_GAL * mpg;
+        src = `${fuelPct.toFixed(1)} % × ${TANK_GAL} gal × ${mpg.toFixed(1)} MPG (EPA blend)`;
     }
     set("vRange", rangeMi !== null ? rangeMi.toFixed(0) : "–", "mi");
     document.getElementById("vRangeSrc").textContent = src;

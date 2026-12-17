@@ -3,7 +3,7 @@ File:        alert_job.py
 Module:      cloud / notifications
 Description: Sends the owner every alert not yet sent (MS2 E7, E8). Run by ingest right after
              it stores a theft alert, so the push goes out within seconds, and by the trips
-             timer every 2 minutes, which sends low-range alerts and retries any that ntfy
+             timer every 30 seconds, which sends low-range alerts and retries any that ntfy
              refused. Database access and sending come in as functions, so the tests run it
              against a fake database.
 Author(s):   Evan Sipple

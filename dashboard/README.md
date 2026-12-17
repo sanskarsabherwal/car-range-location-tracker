@@ -80,6 +80,8 @@ same device, `seq` and `ts` as one already shown is skipped, the same rule as th
 
 ## What it calculates
 
+- **Fuel level and range:** the median of the last 2 minutes of the newest trip, since gas
+  sloshing in the tank makes single readings jump. The message log shows the raw values.
 - **Range:** the device's `rng` if the message has one. Otherwise fuel % × 10.8 gal × 29.8 MPG,
   the EPA 55/45 city/highway blend that `range_model.py` uses before any trips exist. The
   circle on the map is that range as a straight line, not a driving distance.

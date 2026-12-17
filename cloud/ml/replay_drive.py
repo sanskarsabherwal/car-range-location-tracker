@@ -11,7 +11,7 @@ Description: End-to-end test of trip processing without the car. Sends the made-
              simulator/simulator.py), which it imports and does not change.
              Run from the repo root:
                  python cloud/ml/replay_drive.py --trips 6
-             then, about 7 minutes later, check dbo.trips.
+             then, about 5.5 minutes later, check dbo.trips.
              Development only; never deployed.
 Author(s):   Evan Sipple
 Created:     2026-12-14

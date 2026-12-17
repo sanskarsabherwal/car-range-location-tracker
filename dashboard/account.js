@@ -24,8 +24,8 @@ Revision:    0.1, 2026-12-15, first version
 // E1's 30 s of the sample time.
 const CLOUD_POLL_S = 10;
 
-// Seconds between refreshes of trips, alerts and health. Our choice: the trips timer runs
-// every 2 minutes, so faster gains nothing.
+// Seconds between refreshes of trips, alerts and health. Our choice: trips, alerts and
+// health change rarely, so once a minute is enough.
 const CLOUD_LISTS_S = 60;
 
 // Characters in a generated ntfy topic after the prefix: 24 base-36 characters is about 124
