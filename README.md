@@ -1,7 +1,7 @@
 # Smart OBD-II Range and Tracking System for Older Cars
 
 **Team Ghost Riders**, CSCE 438, University of Nebraska–Lincoln
-Evan Sipple, Sanskar Sabherwal, Elliot Suh, Issak Hopp
+Evan Sipple, Sanskar Sabherwal, Elliot Suh
 
 This is a device that plugs into an older car's OBD-II port and adds features that newer cars have:
 - a miles-to-empty estimate,
@@ -57,7 +57,7 @@ Azure IoT Hub -> Azure Functions -> Azure SQL -> range model
 | LTE-M + MQTT/TLS to IoT Hub | E1 | Works on the bench and in the car |
 | Range on the device, from `cfg` | E5 | Works; `cfg` is saved in flash |
 | Screen | E6 | Not used in this version. The screen stayed white in testing |
-| Theft alert | E7 | Firmware and cloud written; not yet tested in the car |
+| Theft alert | E7 | Works in the car: started while armed, the phone got the ntfy alert (Dec 16). Time from engine start not measured |
 | Low-range alert and threshold `cmd` | E8 | Threshold from the dashboard works end to end. Phone alert while driving and at trip end written; not yet tested in the car |
 | Commands only from IoT Hub | E9 | Arm, disarm and threshold reach the device from the dashboard |
 | Flash queue, oldest first | E10 | Works |
@@ -71,13 +71,15 @@ Azure IoT Hub -> Azure Functions -> Azure SQL -> range model
 
 ## 3. Results
 
-All the results below are from our own bench runs and the first in-car test on December 15, 2026.
+All the results below are from our own bench runs, the first in-car test on December 15, 2026, and a real drive in the Fit on December 16. In the car the board ran on a USB power bank, because the BabyBuck got no power from the DE9 breakout.
 
 | What we checked | Result |
 |---|---|
 | CAN in the Fit | It answers only 29-bit OBD requests (`0x18DB33F1`) at 500 kbit/s. Idle RPM read as 751 to 853 |
 | Fuel level PID 0x2F | Supported. First `tel` from the car: 92.94% fuel, 299.1 mi range |
-| `tel` from the car to Azure | Received with a GPS fix |
+| `tel` from the car to Azure | Received with a GPS fix. On the Dec 16 drive it arrived about every 10 s and the car moved on the dashboard map |
+| Trips from real drives | Two trips stored on Dec 16: 1.38 mi at 13.4 MPG and 0.95 mi at 14.5 MPG |
+| Theft alert | Armed from the dashboard, then the Fit was started: the cloud sent the ntfy alert in the same second it got the theft message, and the phone received it |
 | `cfg` from the cloud | Device applied 33 MPG / 10.8 gal and kept it after a reset |
 | `cmd` from the dashboard | Arm, disarm and an 80 mi threshold reached the device and were saved |
 | Reconnect after Azure drops the device | Device disabled in IoT Hub; it reconnected 10 s after being re-enabled, with no watchdog reset |
@@ -111,6 +113,7 @@ All the results below are from our own bench runs and the first in-car test on D
 - **Slow arming when parked.** A sleeping device only checks for commands when it wakes, so arming can take up to 15 min to reach it.
 - **GPS delays.** GPS and LTE share the modem's radio, so fixes can be slow while the modem is sending.
 - **Estimated fuel use.** Air flow is estimated from MAP with an assumed volumetric efficiency of 0.85. It has not been checked against pump fill-ups.
+- **No 12 V at the DE9 breakout.** The BabyBuck got no power from breakout labels 9 or 6 in the car, so the board ran on a USB power bank. The cause is not found yet. Next step: measure every breakout label against ground with the ignition on.
 - **Screen not working.** The screen stayed white and never answered over SPI, even after moving its CS pin and slowing the SPI clock. It is not used in this version.
 
 ## 6. Repository layout
